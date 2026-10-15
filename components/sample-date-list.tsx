@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/select'
 import { ImagePreviewDialog } from '@/components/image-preview-dialog'
 import * as XLSX from 'xlsx'
+import { downloadSampleBrochureHtml } from '@/lib/sample-brochure'
 
 interface SampleDateListProps {
   initialSamples: SampleEntry[]
@@ -380,6 +381,16 @@ export function SampleDateList({
                     >
                       <Download className="mr-2 h-4 w-4" />
                       엑셀 다운(이미지 포함)
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => downloadSampleBrochureHtml(date, chinaMap)}
+                    >
+                      <Download className="mr-2 h-4 w-4" />
+                      HTML 브로슈어
                     </Button>
                   </div>
                 </div>
