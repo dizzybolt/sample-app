@@ -70,15 +70,34 @@ export function InventoryManager() {
   const [productImages, setProductImages] = useState<Map<string, string>>(
     new Map()
   )
-  const [opsStocks, setOpsStocks] = useState<any[]>([])
+  type OpsStockRow = { sku: string; qty: number | null; snapshot_date: string | null; warehouse: string | null }
+  const [opsStocks, setOpsStocks] = useState<OpsStockRow[]>([])
+  const [opsLoadError, setOpsLoadError] = useState('')
+
+  // 최신 기준일의 창고별 스냅샷만 사용 (이전 날짜의 재고 중복 합산 방지).
+  const latestOpsStocks = useMemo(() => {
+    const latestDateByWarehouse = new Map<string, string>()
+    for (const item of opsStocks) {
+      const name = String(item.warehouse || '').trim()
+      const date = String(item.snapshot_date || '').slice(0, 10)
+      if (name && date > (latestDateByWarehouse.get(name) || '')) {
+        latestDateByWarehouse.set(name, date)
+      }
+    }
+    return opsStocks.filter((item) =>
+      String(item.snapshot_date || '').slice(0, 10) ===
+      latestDateByWarehouse.get(String(item.warehouse || '').trim())
+    )
+  }, [opsStocks])
 
   useEffect(() => {
     fetchWarehouses()
+    fetchOpsStocks()
   }, [])
 
   useEffect(() => {
     searchInventory()
-  }, [currentPage])
+  }, [currentPage, latestOpsStocks, warehouses])
 
   async function fetchInventoryLogs(sku: string) {
     if (selectedLogSku === sku) {
@@ -227,112 +246,80 @@ export function InventoryManager() {
     }
   }
 
+  // 재고 목록은 inventory(수기)가 아닌 ops_stock_snapshot(ERP)을 원본으로 생성한다.
   async function searchInventory() {
-    const keyword = searchTerm.trim()
+    const terms = searchTerm.trim().toUpperCase().split(',').map(v => v.trim()).filter(Boolean)
+    const selectedNames = new Set(getSelectedWarehouseNames())
+    const registered = new Map(warehouses.map(w => [w.name.trim(), w]))
+    const grouped = new Map<string, DisplayInventory>()
 
-    // 복수 창고 선택 또는 "전체 창고 + 검색어"인 경우에는
-    // 대상 창고 전체 데이터를 먼저 가져온 뒤 SKU 단위로 합산하고
-    // 합산 결과를 50행씩 페이지네이션한다.
-    const shouldAggregateAllWarehouses =
-      selectedWarehouseIds.length === 0 && Boolean(keyword)
+    for (const item of latestOpsStocks) {
+      if (!item.sku) continue
+      const warehouseName = String(item.warehouse || '').trim()
+      const warehouse = registered.get(warehouseName)
+      if (!warehouse) continue
+      if (selectedWarehouseIds.length > 0 && !selectedNames.has(warehouseName)) continue
 
-    if (selectedWarehouseIds.length > 1 || shouldAggregateAllWarehouses) {
-      const allRows: Inventory[] = []
-      const chunkSize = 1000
+      const sku = normalizeSku(item.sku)
+      if (terms.length && !terms.some(term => sku.includes(term))) continue
 
-      for (let from = 0; ; from += chunkSize) {
-        let query = supabase
-          .from('inventory')
-          .select('*')
-          .order('updated_at', { ascending: false })
-          .range(from, from + chunkSize - 1)
-
-        // 창고 선택은 OPS 재고(ops_stock_snapshot)의 warehouse 필터에만 사용한다.
-        // inventory 테이블의 warehouse_id로 검색 결과를 제한하지 않는다.
-        query = applyInventoryKeyword(query, keyword)
-
-        const { data, error } = await query
-
-        if (error) {
-          alert(`재고 검색 실패\n\n${error.message}`)
-          return
+      const existing = grouped.get(sku)
+      if (existing) {
+        existing.qty = Number(existing.qty || 0) + Number(item.qty || 0)
+        if (!existing.aggregated_warehouse_names?.includes(warehouseName)) {
+          existing.aggregated_warehouse_names?.push(warehouseName)
         }
-
-        if (!data || data.length === 0) break
-
-        allRows.push(...(data as Inventory[]))
-
-        if (data.length < chunkSize) break
+      } else {
+        // 읽기 전용 OPS 행: UI에서 기존 Inventory 타입으로 표시한다.
+        grouped.set(sku, {
+          id: `OPS__${sku}`,
+          sku,
+          qty: Number(item.qty || 0),
+          warehouse_id: warehouse.id,
+          note: null,
+          updated_at: String(item.snapshot_date || ''),
+          is_aggregated: true,
+          aggregated_warehouse_ids: selectedWarehouseIds.length ? [...selectedWarehouseIds] : warehouses.map(w => w.id),
+          aggregated_warehouse_names: [warehouseName],
+        } as unknown as DisplayInventory)
       }
-
-      const aggregatedRows = aggregateInventoryRows(
-        allRows,
-        shouldAggregateAllWarehouses
-      )
-      const start = (currentPage - 1) * pageSize
-      const pageRows = aggregatedRows.slice(start, start + pageSize)
-
-      setInventories(pageRows)
-      setTotalCount(aggregatedRows.length)
-
-      await fetchInventoryRelations(pageRows)
-      await fetchOpsStocks()
-      return
     }
 
-    let query = supabase
-      .from('inventory')
-      .select('*', { count: 'exact' })
-      .order('updated_at', { ascending: false })
-      .range(
-        (currentPage - 1) * pageSize,
-        currentPage * pageSize - 1
-      )
-      .limit(50)
-
-    query = applyInventoryKeyword(query, keyword)
-
-    const { data, error, count } = await query
-
-    if (error) {
-      alert(`재고 검색 실패\n\n${error.message}`)
-      return
-    }
-
-    const nextInventories = (data || []) as DisplayInventory[]
-
-    setInventories(nextInventories)
-    setTotalCount(count || 0)
-
-    await fetchInventoryRelations(nextInventories)
-    await fetchOpsStocks()
+    const allRows = Array.from(grouped.values()).sort((a, b) => a.sku.localeCompare(b.sku, 'ko', { numeric: true }))
+    const start = (currentPage - 1) * pageSize
+    const pageRows = allRows.slice(start, start + pageSize)
+    setInventories(pageRows)
+    setTotalCount(allRows.length)
+    await fetchInventoryRelations(pageRows)
   }
 
   async function fetchOpsStocks() {
-  const allRows: any[] = []
-  const chunkSize = 1000
+    const allRows: OpsStockRow[] = []
+    const chunkSize = 1000
+    setOpsLoadError('')
 
-  for (let from = 0; ; from += chunkSize) {
-    const { data, error } = await supabase
-      .from('ops_stock_snapshot')
-      .select('sku, qty, snapshot_date, warehouse')
-      .range(from, from + chunkSize - 1)
+    for (let from = 0; ; from += chunkSize) {
+      const { data, error } = await supabase
+        .from('ops_stock_snapshot')
+        .select('sku, qty, snapshot_date, warehouse')
+        // 페이지 경계를 안정적으로 유지한다.
+        .order('warehouse', { ascending: true })
+        .order('snapshot_date', { ascending: false })
+        .order('sku', { ascending: true })
+        .range(from, from + chunkSize - 1)
 
-    if (error) {
-      console.error(error)
-      setOpsStocks([])
-      return
+      if (error) {
+        console.error('OPS 재고 조회 실패:', error)
+        setOpsLoadError(error.message)
+        setOpsStocks([])
+        return
+      }
+      if (!data || data.length === 0) break
+      allRows.push(...(data as OpsStockRow[]))
+      if (data.length < chunkSize) break
     }
-
-    if (!data || data.length === 0) break
-
-    allRows.push(...data)
-
-    if (data.length < chunkSize) break
+    setOpsStocks(allRows)
   }
-
-  setOpsStocks(allRows)
-}
 
   async function fetchInventoryRelations(items: Inventory[]) {
     const skus = items.map((item) => item.sku).filter(Boolean)
@@ -460,7 +447,7 @@ export function InventoryManager() {
         .filter(Boolean)
     )
 
-    return opsStocks.filter((item) => {
+    return latestOpsStocks.filter((item) => {
       if (normalizeSku(item.sku) !== normalizedSku) return false
 
       const opsWarehouseName = String(item.warehouse || '').trim()
@@ -907,89 +894,55 @@ export function InventoryManager() {
     XLSX.writeFile(workbook, fileName)
   }
 
-  // 🟢 1,000개 제한 없는 전체 엑셀 다운로드 함수 보완 추가
+  // 현재 검색·창고 조건에 맞는 OPS 전체 결과를 그대로 Excel로 내려받는다.
   async function downloadAllInventoryExcel() {
-    const ok = window.confirm('전체 재고 데이터를 조회하여 엑셀로 다운로드합니다. 진행할까요?')
+    const ok = window.confirm('검색 조건에 해당하는 전체 OPS 재고를 엑셀로 다운로드할까요?')
     if (!ok) return
 
-    const keyword = searchTerm.trim()
-    const targetItems: any[] = []
-    
-    let page = 0
-    const FETCH_LIMIT = 1000
-    let hasMore = true
+    const terms = searchTerm.trim().toUpperCase().split(',').map(v => v.trim()).filter(Boolean)
+    const registered = new Set(warehouses.map(w => w.name.trim()))
+    const selectedNames = new Set(getSelectedWarehouseNames())
+    const bySku = new Map<string, { sku: string; qty: number; names: Set<string>; date: string }>()
 
-    while (hasMore) {
-      let query = supabase
-        .from('inventory')
-        .select('*')
-        .order('updated_at', { ascending: false })
-        .range(page * FETCH_LIMIT, (page + 1) * FETCH_LIMIT - 1)
+    for (const item of latestOpsStocks) {
+      if (!item.sku) continue
+      const name = String(item.warehouse || '').trim()
+      if (!registered.has(name)) continue
+      if (selectedWarehouseIds.length && !selectedNames.has(name)) continue
+      const sku = normalizeSku(item.sku)
+      if (terms.length && !terms.some(term => sku.includes(term))) continue
 
-      if (selectedWarehouseIds.length > 0) {
-        query = query.in('warehouse_id', selectedWarehouseIds)
-      }
-
-      if (keyword) {
-        const keywords = keyword.split(',').map((v) => v.trim()).filter(Boolean)
-        if (keywords.length === 1) {
-          query = query.ilike('sku', `%${keywords[0]}%`)
-        } else {
-          const conditions = keywords.map((value) => `sku.ilike.%${value}%`).join(',')
-          query = query.or(conditions)
-        }
-      }
-
-      const { data: chunkData, error } = await query
-
-      if (error) {
-        alert(`전체 재고 조회 중 오류 발생 (페이지 ${page + 1})\n\n${error.message}`)
-        return
-      }
-
-      if (chunkData && chunkData.length > 0) {
-        targetItems.push(...chunkData)
-        if (chunkData.length < FETCH_LIMIT) {
-          hasMore = false
-        } else {
-          page++
-        }
+      const prev = bySku.get(sku)
+      const date = String(item.snapshot_date || '').slice(0, 10)
+      if (prev) {
+        prev.qty += Number(item.qty || 0)
+        prev.names.add(name)
+        if (date > prev.date) prev.date = date
       } else {
-        hasMore = false
+        bySku.set(sku, { sku, qty: Number(item.qty || 0), names: new Set([name]), date })
       }
     }
 
-    if (targetItems.length === 0) {
-      alert('다운로드할 재고 데이터가 없습니다.')
+    if (bySku.size === 0) {
+      alert('다운로드할 OPS 재고가 없습니다.')
       return
     }
 
-    const exportItems =
-      selectedWarehouseIds.length > 1
-        ? aggregateInventoryRows(targetItems as Inventory[])
-        : selectedWarehouseIds.length === 0 && Boolean(keyword)
-          ? aggregateInventoryRows(targetItems as Inventory[], true)
-          : (targetItems as DisplayInventory[])
-
-    const rows = exportItems.map((item, index) => ({
-      NO: index + 1,
-      창고: getDisplayWarehouseName(item),
-      품번: getSkuMapping(item.sku)?.model_name || item.sku.split('_')[0] || '',
-      SKU: item.sku,
-      ERP재고: getOpsStockQty(item.sku),
-      기준일: getOpsStockDate(item.sku),
-      비고: item.note || '',
-    }))
+    const rows = Array.from(bySku.values())
+      .sort((a, b) => a.sku.localeCompare(b.sku, 'ko', { numeric: true }))
+      .map((item, index) => ({
+        NO: index + 1,
+        창고: Array.from(item.names).join('+'),
+        품번: getSkuMapping(item.sku)?.model_name || item.sku.split('_')[0] || '',
+        SKU: item.sku,
+        ERP재고: item.qty,
+        기준일: item.date,
+      }))
 
     const worksheet = XLSX.utils.json_to_sheet(rows)
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, worksheet, '전체재고목록')
-
-    const fileName = keyword 
-      ? `전체재고검색결과_${getKoreaToday()}.xlsx` 
-      : `전체재고목록_${getKoreaToday()}.xlsx`
-
-    XLSX.writeFile(workbook, fileName)
+    XLSX.writeFile(workbook, `${terms.length ? '전체재고검색결과' : '전체재고목록'}_${getKoreaToday()}.xlsx`)
   }
 
   return (
@@ -1152,7 +1105,7 @@ export function InventoryManager() {
             </Button>
 
             <div className="text-xs text-gray-500">
-              OPS 재고 로드: {opsStocks.length.toLocaleString()}건
+              OPS 재고 로드: {opsStocks.length.toLocaleString()}건{opsLoadError ? ` (오류: ${opsLoadError})` : ''}
             </div>
 
             <Button
