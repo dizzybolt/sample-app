@@ -25,6 +25,25 @@ type OptionGroup = {
   rows: OptionRow[]
 }
 
+type OpsStockRow = {
+  sku: string
+  qty: number | null
+  warehouse: string | null
+  snapshot_date: string | null
+}
+
+// OPS / SKU 매핑 표기 차이를 통일
+function normalizeStockSku(value: string) {
+  const parts = String(value || '').trim().toUpperCase().split('_')
+  if (parts.length >= 3) {
+    if (/^\d+$/.test(parts[1])) parts[1] = parts[1].padStart(2, '0')
+    const size = parts[parts.length - 1]
+    parts[parts.length - 1] = size === 'FREE' ? 'F'
+      : ['80', '85', '90', '95'].includes(size) ? size.padStart(3, '0') : size
+  }
+  return parts.join('_')
+}
+
 function createRow(): OptionRow {
   return {
     id: crypto.randomUUID(),
@@ -186,79 +205,100 @@ function updateGroupModelSearch(groupId: string, value: string) {
 async function loadModelRows(groupId: string) {
   const targetGroup = groups.find((group) => group.id === groupId)
   const modelName = targetGroup?.modelSearch.trim()
-
   if (!modelName) {
     alert('모델명을 입력해 주세요.')
     return
   }
-
   setLoadingGroupId(groupId)
 
-  const { data: mappings, error: mappingError } = await supabase
-    .from('sku_mappings')
-    .select('*')
-    .eq('model_name', modelName)
-    .order('color_code', { ascending: true })
-    .order('size_code', { ascending: true })
+  try {
+    // 옵션 마스터는 SKU 매핑, 수량만 OPS 재고에서 가져온다.
+    const { data: mappings, error: mappingError } = await supabase
+      .from('sku_mappings')
+      .select('*')
+      .eq('model_name', modelName)
+      .order('color_code', { ascending: true })
+      .order('size_code', { ascending: true })
 
-  if (mappingError) {
-    setLoadingGroupId(null)
-    alert(`SKU 매핑 조회 실패\n\n${mappingError.message}`)
-    return
-  }
+    if (mappingError) throw new Error(`SKU 매핑 조회 실패: ${mappingError.message}`)
+    if (!mappings?.length) {
+      alert('조회된 SKU 매핑이 없습니다.')
+      return
+    }
 
-  if (!mappings || mappings.length === 0) {
-    setLoadingGroupId(null)
-    alert('조회된 SKU 매핑이 없습니다.')
-    return
-  }
+    const { data: warehouses, error: warehouseError } = await supabase
+      .from('warehouses')
+      .select('name')
+    if (warehouseError) throw new Error(`창고 조회 실패: ${warehouseError.message}`)
 
-  const skus = mappings.map((item) => item.sku).filter(Boolean)
-
-  const { data: inventories, error: inventoryError } = await supabase
-    .from('inventory')
-    .select('sku, qty')
-    .in('sku', skus)
-
-  if (inventoryError) {
-    setLoadingGroupId(null)
-    alert(`재고 조회 실패\n\n${inventoryError.message}`)
-    return
-  }
-
-  const stockMap = new Map<string, number>()
-
-  ;(inventories || []).forEach((item) => {
-    stockMap.set(
-      item.sku,
-      (stockMap.get(item.sku) || 0) + Number(item.qty || 0)
+    const registeredWarehouses = new Set(
+      (warehouses || []).map((w) => String(w.name || '').trim()).filter(Boolean)
     )
-  })
+    if (!registeredWarehouses.size) {
+      alert('창고관리에 등록된 창고가 없습니다.')
+      return
+    }
 
-  const nextRows: OptionRow[] = mappings.map((item) => ({
-    id: crypto.randomUUID(),
-    itemNo: item.item_no || '',
-    singleNo: item.single_no || '',
-    optionName: item.model_name || '',
-    modelName: item.model_name || '',
-    colorCode: item.color_code || '',
-    colorName: item.color_name || '',
-    size: item.size_code || '',
-    stockQty: String(stockMap.get(item.sku) || 0),
-  }))
+    // Supabase 기본 조회 제한(1,000건)을 회피하면서 해당 모델만 조회.
+    const opsRows: OpsStockRow[] = []
+    const chunkSize = 1000
+    for (let from = 0; ; from += chunkSize) {
+      const { data, error } = await supabase
+        .from('ops_stock_snapshot')
+        .select('sku, qty, warehouse, snapshot_date')
+        .ilike('sku', `${modelName}_%`)
+        .order('sku', { ascending: true })
+        .order('warehouse', { ascending: true })
+        .order('snapshot_date', { ascending: false })
+        .range(from, from + chunkSize - 1)
+      if (error) throw new Error(`OPS 재고 조회 실패: ${error.message}`)
+      if (!data?.length) break
+      opsRows.push(...(data as OpsStockRow[]))
+      if (data.length < chunkSize) break
+    }
 
-  setGroups((prev) =>
-    prev.map((group) =>
-      group.id === groupId
-        ? {
-            ...group,
-            rows: nextRows,
-          }
-        : group
-    )
-  )
+    // 동일 창고의 과거 스냅샷까지 합산하지 않도록 최신 일자만 사용.
+    const latestDateByWarehouse = new Map<string, string>()
+    for (const item of opsRows) {
+      const warehouse = String(item.warehouse || '').trim()
+      if (!registeredWarehouses.has(warehouse)) continue
+      const date = String(item.snapshot_date || '').slice(0, 10)
+      if (date > (latestDateByWarehouse.get(warehouse) || '')) {
+        latestDateByWarehouse.set(warehouse, date)
+      }
+    }
 
-  setLoadingGroupId(null)
+    const stockMap = new Map<string, number>()
+    for (const item of opsRows) {
+      const warehouse = String(item.warehouse || '').trim()
+      if (!registeredWarehouses.has(warehouse)) continue
+      const date = String(item.snapshot_date || '').slice(0, 10)
+      if (date !== latestDateByWarehouse.get(warehouse)) continue
+      const sku = normalizeStockSku(item.sku)
+      stockMap.set(sku, (stockMap.get(sku) || 0) + Number(item.qty || 0))
+    }
+
+    const nextRows: OptionRow[] = mappings.map((item) => ({
+      id: crypto.randomUUID(),
+      itemNo: item.item_no || '',
+      singleNo: item.single_no || '',
+      optionName: item.model_name || '',
+      modelName: item.model_name || '',
+      colorCode: item.color_code || '',
+      colorName: item.color_name || '',
+      size: item.size_code || '',
+      stockQty: String(stockMap.get(normalizeStockSku(item.sku)) ?? 0),
+    }))
+
+    setGroups((prev) => prev.map((group) =>
+      group.id === groupId ? { ...group, rows: nextRows } : group
+    ))
+    if (!opsRows.length) alert('옵션은 불러왔지만 해당 모델의 OPS 재고 데이터가 없습니다.')
+  } catch (error) {
+    alert(error instanceof Error ? error.message : '데이터 조회 중 오류가 발생했습니다.')
+  } finally {
+    setLoadingGroupId(null)
+  }
 }
 
   async function uploadOptionExcel(groupId: string, file: File) {
