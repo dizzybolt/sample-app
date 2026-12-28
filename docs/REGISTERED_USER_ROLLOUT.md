@@ -5,7 +5,7 @@
 - Invite through Supabase Auth. No public sign-up; employees set their own passwords using the email code. Passwords and tokens never enter project logs or source.
 - The server verifies Supabase identity, then checks the registry by Auth UID and verified email. Unregistered or inactive accounts fail closed. Existing admin/user role values are preserved; business operations retain the existing per-table verbs for active registered employees. Fine-grained roles for individual business modules require a separately agreed permissions matrix.
 - Company login IDs resolve using BHPC_LOGIN_EMAIL_DOMAIN (default: bh-poloclub.com). An exceptional email can be entered directly, or set a server-only BHPC_LOGIN_ID_ALIASES JSON object in the deployment environment. Never commit individual employee email mappings.
-- A user without a password cannot reach business pages or protected business tables.
+- Business access requires a verified password-authenticated session (signed JWT AMR), not just an existing password hash. Invite and recovery sessions can only set a password, then must sign in again.
 - Administrators manage roster, invitation and deactivation in Supabase dashboard for this release; no browser service-role key.
 
 ## Deployment sequence
