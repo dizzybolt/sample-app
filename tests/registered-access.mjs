@@ -1,0 +1,85 @@
+// Synthetic PostgreSQL test fixture. No production credentials or data.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { PGlite } from '@electric-sql/pglite'
+const db = new PGlite()
+const root = new URL('../', import.meta.url)
+const prepare = await readFile(new URL('supabase/migrations/20261228042000_registered_user_prepare.sql', root), 'utf8')
+const cutover = await readFile(new URL('supabase/cutover/20261228043000_registered_user_enforce.sql', root), 'utf8')
+const tables = [...cutover.match(/foreach t in array array\[([\s\S]*?)\] loop/)[1].matchAll(/'([a-z_]+)'/g)].map(m=>m[1])
+const ids = ['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000004']
+await db.exec(`
+  create role anon; create role authenticated; create role service_role bypassrls;
+  create schema auth;
+  create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid$$;
+  grant usage on schema auth to anon, authenticated, service_role;
+  create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,encrypted_password text);
+  create table public.app_users(id uuid primary key default gen_random_uuid(), email text not null, is_active boolean not null, auth_user_id uuid unique references auth.users(id), updated_at timestamptz default now());
+  create unique index unique_email on public.app_users (lower(btrim(email)));
+  insert into auth.users values
+    ('${ids[0]}','approved@example.test',now(),'test-hash'),
+    ('${ids[1]}','pending@example.test',now(),''),
+    ('${ids[2]}','unregistered@example.test',now(),'test-hash'),
+    ('${ids[3]}','inactive@example.test',now(),'test-hash');
+  insert into public.app_users(email,is_active) values('approved@example.test',true),('pending@example.test',true),('inactive@example.test',false);
+`)
+for(const table of tables) {
+  await db.exec(`create table public.${table}(id int primary key, shop text); insert into public.${table} values (1,'test'); alter table public.${table} enable row level security; grant select,insert,update,delete on public.${table} to anon, authenticated, service_role;`)
+  if(table === 'sample_entries') {
+    await db.exec(`create policy "Allow public read sample_entries" on public.sample_entries for select to anon using (true);
+      create policy "Allow public insert sample_entries" on public.sample_entries for insert to anon with check (true);
+      create policy "Allow public update sample_entries" on public.sample_entries for update to anon using (true) with check (true);
+      create policy "Allow public delete sample_entries" on public.sample_entries for delete to anon using (true);`)
+  } else if(table === 'color_codes') {
+    await db.exec('create policy "Allow public read color_codes" on public.color_codes for select to anon using (true);')
+  } else {
+    await db.exec(`create policy old_policy on public.${table} for all to public using (true) with check (true);`)
+  }
+}
+await db.exec(`
+  create view public.product_master_ops_summary as select * from public.product_master;
+  grant select on public.product_master_ops_summary to anon, authenticated, service_role;
+  create function public.get_ops_sales_shops() returns table(shop text) language sql security definer set search_path = public as $$select distinct shop from public.ops_sales_daily_all$$;
+  create function public.sync_product_master_after_stock_log() returns trigger language plpgsql security definer as $$begin return new; end$$;
+  create function public.sync_product_master_from_ops_stock() returns jsonb language sql security definer as $$select '{}'::jsonb$$;
+  create function public.set_updated_at() returns trigger language plpgsql as $$begin return new; end$$;
+`)
+await db.exec(prepare)
+await db.exec(prepare)
+await db.exec(cutover)
+await db.exec(cutover)
+
+async function as(role, id='') {
+  await db.exec('reset role')
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id])
+  await db.exec('set role '+role)
+}
+async function scalar(sql) { return Object.values((await db.query(sql)).rows[0])[0] }
+async function claim(expected) { assert.equal(await scalar('select public.claim_registered_user()'), expected) }
+async function checkReads(expected) {
+  for(const table of tables) assert.equal(Number(await scalar('select count(*) from public.'+table)),expected,table)
+  assert.equal(Number(await scalar('select count(*) from public.product_master_ops_summary')), expected)
+}
+await as('anon')
+await checkReads(0)
+await assert.rejects(db.exec('insert into public.inventory values (2,\'x\')'))
+await assert.rejects(db.query('select public.claim_registered_user()'))
+await assert.rejects(db.query('select public.get_ops_sales_shops()'))
+await as('authenticated',ids[2]); await claim('denied'); await checkReads(0)
+await assert.rejects(db.exec('insert into public.inventory values (2,\'x\')'))
+await as('authenticated',ids[3]); await claim('denied'); await checkReads(0)
+await as('authenticated',ids[1]); await claim('password_required'); await checkReads(0)
+await as('authenticated',ids[0]); await claim('ready'); await checkReads(1)
+assert.equal(Number(await scalar('select count(*) from public.app_users')),1)
+assert.equal(Number(await scalar('select count(*) from public.get_ops_sales_shops()')),1)
+await db.exec("insert into public.sample_entries values (2,'x'); update public.sample_entries set shop='y' where id=2; delete from public.sample_entries where id=2;")
+await assert.rejects(db.exec("insert into public.color_codes values (2,'x')"))
+await assert.rejects(db.exec("update public.app_users set is_active=false"))
+await assert.rejects(db.query('select public.sync_product_master_from_ops_stock()'))
+await as('service_role'); await checkReads(1)
+await db.query('select public.sync_product_master_from_ops_stock()')
+await as('postgres').catch(async()=>{await db.exec('reset role')})
+await db.exec('reset role; update public.app_users set is_active=false where email=\'approved@example.test\';')
+await as('authenticated',ids[0]); await claim('denied'); await checkReads(0)
+await db.close()
+console.log('PASS: migration re-run, all guarded reads, invite/password states, anon/unregistered/inactive denials, self-only registry, allowed sample CRUD and service role compatibility (synthetic fixture)')

@@ -31,9 +31,11 @@ import {
   Gift,
   RotateCcw,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { logout } from '@/lib/auth/actions'
+import { Analytics } from '@vercel/analytics/next'
 
 const menuSections = [
   {
@@ -123,13 +125,11 @@ export function AppShell({ children }: AppShellProps) {
 
   const [openSections, setOpenSections] = useState<string[]>(getActiveSectionKeys)
 
-  useEffect(() => {
-    setOpenSections((prev) => {
-      const activeKeys = getActiveSectionKeys()
-      return Array.from(new Set([...prev, ...activeKeys]))
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname])
+  const [lastPath, setLastPath] = useState(pathname)
+  if (pathname !== lastPath) {
+    setLastPath(pathname)
+    setOpenSections(prev => Array.from(new Set([...prev, ...getActiveSectionKeys()])))
+  }
 
   function toggleSection(key: string) {
     setOpenSections((prev) =>
@@ -197,8 +197,11 @@ export function AppShell({ children }: AppShellProps) {
           )
         })}
       </nav>
+      <form action={logout} className="mt-auto border-t pt-3"><button className="w-full rounded-lg px-3 py-2 text-left text-sm text-gray-600 hover:bg-gray-100">로그아웃</button></form>
     </aside>
   )
+
+  if (pathname === '/login' || pathname.startsWith('/auth/')) return <>{children}</>
 
   return (
     <div className="min-h-screen bg-gray-50 lg:flex">
@@ -249,6 +252,7 @@ export function AppShell({ children }: AppShellProps) {
         )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <Analytics />
       </div>
     </div>
   )

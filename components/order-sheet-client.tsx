@@ -1,5 +1,6 @@
 'use client'
 
+import { uploadFetch } from '@/lib/auth/upload'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useMemo, useState } from 'react'
@@ -599,7 +600,7 @@ const saveExtraRows = async () => {
     formData.append('china_code', chinaCode || 'NOCHINA')
     formData.append('color_code', 'ORDER_REQUEST')
 
-    const res = await fetch('https://sample-upload-api.onrender.com/upload-only', {
+    const res = await uploadFetch('upload-only', {
       method: 'POST',
       body: formData,
     })
@@ -701,7 +702,7 @@ const uploadOrderRequestImage = async (
   formData.append('china_code', chinaCode || 'NOCHINA')
   formData.append('color_code', 'ORDER_REQUEST')
 
-  const res = await fetch('https://sample-upload-api.onrender.com/upload-only', {
+  const res = await uploadFetch('upload-only', {
     method: 'POST',
     body: formData,
   })
