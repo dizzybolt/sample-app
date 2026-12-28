@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite'
 const db = new PGlite()
 const root = new URL('../', import.meta.url)
 const prepare = await readFile(new URL('supabase/migrations/20261228042000_registered_user_prepare.sql', root), 'utf8')
+const sessionCheck = await readFile(new URL('supabase/migrations/20261228095000_registered_user_live_session.sql', root), 'utf8')
 const cutover = await readFile(new URL('supabase/cutover/20261228043000_registered_user_enforce.sql', root), 'utf8')
 const tables = [...cutover.match(/foreach t in array array\[([\s\S]*?)\] loop/)[1].matchAll(/'([a-z_]+)'/g)].map(m=>m[1])
 const ids = ['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000004']
@@ -15,6 +16,7 @@ await db.exec(`
   create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb,'{}'::jsonb)$$;
   grant usage on schema auth to anon, authenticated, service_role;
   create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,encrypted_password text);
+  create table auth.sessions(id uuid primary key, user_id uuid not null references auth.users(id), not_after timestamptz);
   create table public.app_users(id uuid primary key default gen_random_uuid(), email text not null, is_active boolean not null, auth_user_id uuid unique references auth.users(id), updated_at timestamptz default now());
   create unique index unique_email on public.app_users (lower(btrim(email)));
   insert into auth.users values
@@ -22,6 +24,7 @@ await db.exec(`
     ('${ids[1]}','pending@example.test',now(),''),
     ('${ids[2]}','unregistered@example.test',now(),'test-hash'),
     ('${ids[3]}','inactive@example.test',now(),'test-hash');
+  insert into auth.sessions(id,user_id) select id,id from auth.users;
   insert into public.app_users(email,is_active) values('approved@example.test',true),('pending@example.test',true),('inactive@example.test',false);
 `)
 for(const table of tables) {
@@ -47,13 +50,15 @@ await db.exec(`
 `)
 await db.exec(prepare)
 await db.exec(prepare)
+await db.exec(sessionCheck)
+await db.exec(sessionCheck)
 await db.exec(cutover)
 await db.exec(cutover)
 
 async function as(role, id='', method='password') {
   await db.exec('reset role')
   await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id])
-  await db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify(method ? {amr:[{method}]} : {})])
+  await db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify(method ? {session_id:id,amr:[{method}]} : {session_id:id})])
   await db.exec('set role '+role)
 }
 async function scalar(sql) { return Object.values((await db.query(sql)).rows[0])[0] }
@@ -85,8 +90,14 @@ await assert.rejects(db.exec("update public.app_users set is_active=false"))
 await assert.rejects(db.query('select public.sync_product_master_from_ops_stock()'))
 await as('service_role'); await checkReads(1)
 await db.query('select public.sync_product_master_from_ops_stock()')
+await db.exec("reset role; delete from auth.sessions where user_id='"+ids[0]+"'")
+await as('authenticated',ids[0]); await claim('denied'); await checkReads(0)
+assert.equal(Number(await scalar('select count(*) from public.app_users')),0)
+await assert.rejects(db.exec("insert into public.sample_entries values (3,'revoked')"))
+await db.exec("reset role; insert into auth.sessions(id,user_id) values ('"+ids[0]+"','"+ids[0]+"')")
+await as('authenticated',ids[0]); await claim('ready'); await checkReads(1)
 await as('postgres').catch(async()=>{await db.exec('reset role')})
 await db.exec('reset role; update public.app_users set is_active=false where email=\'approved@example.test\';')
 await as('authenticated',ids[0]); await claim('denied'); await checkReads(0)
 await db.close()
-console.log('PASS: migration re-run, all guarded reads, invite/password states, anon/unregistered/inactive denials, self-only registry, allowed sample CRUD and service role compatibility (synthetic fixture)')
+console.log('PASS: migration re-run, all guarded reads, invite/password states, anon/unregistered/inactive denials, self-only registry, allowed sample CRUD and service role compatibility, revoked-session JWT denial (synthetic fixture)')
