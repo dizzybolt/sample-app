@@ -35,7 +35,12 @@ begin
     select 1 from public.app_users a
     where a.auth_user_id = v_uid and a.is_active and lower(btrim(a.email)) = v_email
   ) then return 'denied'; end if;
-  return case when v_has_password then 'ready' else 'password_required' end;
+  -- Invite/recovery sessions can have a nonempty password hash even before
+  -- a human has chosen a password. Require a signed password-authentication
+  -- method in the current session; OTP is only for password setup.
+  return case when v_has_password and
+    coalesce(auth.jwt()->'amr' @> '[{"method":"password"}]'::jsonb, false)
+    then 'ready' else 'password_required' end;
 end;
 $$;
 revoke all on function oma_security.claim_registered_user() from public, anon, authenticated;
