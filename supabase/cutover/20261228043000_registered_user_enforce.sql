@@ -10,6 +10,7 @@ as $$
   select exists (
     select 1 from public.app_users a join auth.users u on u.id = a.auth_user_id
     where a.auth_user_id = auth.uid()
+      and oma_security.has_live_session()
       and a.is_active and u.email_confirmed_at is not null
       and lower(btrim(a.email)) = lower(btrim(u.email))
       and coalesce(u.encrypted_password, '') <> ''
