@@ -12,6 +12,7 @@ await db.exec(`
   create role anon; create role authenticated; create role service_role bypassrls;
   create schema auth;
   create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid$$;
+  create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb,'{}'::jsonb)$$;
   grant usage on schema auth to anon, authenticated, service_role;
   create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,encrypted_password text);
   create table public.app_users(id uuid primary key default gen_random_uuid(), email text not null, is_active boolean not null, auth_user_id uuid unique references auth.users(id), updated_at timestamptz default now());
@@ -49,9 +50,10 @@ await db.exec(prepare)
 await db.exec(cutover)
 await db.exec(cutover)
 
-async function as(role, id='') {
+async function as(role, id='', method='password') {
   await db.exec('reset role')
   await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id])
+  await db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify(method ? {amr:[{method}]} : {})])
   await db.exec('set role '+role)
 }
 async function scalar(sql) { return Object.values((await db.query(sql)).rows[0])[0] }
@@ -69,6 +71,11 @@ await as('authenticated',ids[2]); await claim('denied'); await checkReads(0)
 await assert.rejects(db.exec('insert into public.inventory values (2,\'x\')'))
 await as('authenticated',ids[3]); await claim('denied'); await checkReads(0)
 await as('authenticated',ids[1]); await claim('password_required'); await checkReads(0)
+// Even a pre-existing nonempty password hash must not allow invite/recovery sessions.
+for (const method of ['invite','otp','recovery','magiclink','oauth','']) {
+  await as('authenticated',ids[0],method); await claim('password_required'); await checkReads(0)
+  await assert.rejects(db.exec("insert into public.sample_entries values (2,'x')"))
+}
 await as('authenticated',ids[0]); await claim('ready'); await checkReads(1)
 assert.equal(Number(await scalar('select count(*) from public.app_users')),1)
 assert.equal(Number(await scalar('select count(*) from public.get_ops_sales_shops()')),1)
