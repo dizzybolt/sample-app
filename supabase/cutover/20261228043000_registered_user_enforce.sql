@@ -13,6 +13,7 @@ as $$
       and a.is_active and u.email_confirmed_at is not null
       and lower(btrim(a.email)) = lower(btrim(u.email))
       and coalesce(u.encrypted_password, '') <> ''
+      and coalesce(auth.jwt()->'amr' @> '[{"method":"password"}]'::jsonb, false)
   );
 $$;
 revoke all on function oma_security.is_registered_user() from public, anon, authenticated;
