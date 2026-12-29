@@ -1,28 +1,10 @@
 -- PRODUCTION CUTOVER ONLY AFTER PREVIEW + INTEGRATION TESTS AND APPROVAL.
 -- This file is intentionally outside automatic migrations.
 begin;
--- Private helper checks live registry and confirmed account, not metadata.
-create or replace function oma_security.is_registered_user()
-returns boolean
-language sql stable security definer
-set search_path = pg_catalog
-as $$
-  select exists (
-    select 1 from public.app_users a join auth.users u on u.id = a.auth_user_id
-    where a.auth_user_id = auth.uid()
-      and oma_security.has_live_session()
-      and a.is_active and u.email_confirmed_at is not null
-      and lower(btrim(a.email)) = lower(btrim(u.email))
-      and coalesce(u.encrypted_password, '') <> ''
-      and coalesce(auth.jwt()->'amr' @> '[{"method":"password"}]'::jsonb, false)
-  );
-$$;
-revoke all on function oma_security.is_registered_user() from public, anon, authenticated;
-grant usage on schema oma_security to anon, authenticated;
-grant execute on function oma_security.is_registered_user() to anon, authenticated;
-
+-- Guard function is installed by registered_user_live_session migration.
+-- Do not replace it here: a later device cutover may have strengthened it.
 -- Preserve the original operation-specific permissive policies, but require
--- approved linked users with passwords for every browser/API access.
+-- approved linked users with valid sessions for every browser/API access.
 -- Explicitly fail if a listed table is missing instead of silently skipping it.
 do $cutover$
 declare

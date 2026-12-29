@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { login, requestRecovery, verifyCode, setPassword } from '@/lib/auth/actions'
+import { login, requestCode, verifyCode } from '@/lib/auth/actions'
 
 const inputStyle = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 focus-visible:outline-2 focus-visible:outline-gray-900'
 const buttonStyle = 'w-full rounded-lg bg-gray-900 px-4 py-2.5 font-medium text-white disabled:opacity-50'
@@ -15,9 +15,9 @@ function AuthCard({ title, children }: { title: string; children: ReactNode }) {
     </section>
   </main>
 }
-function Field({ name, label, type = 'text', autoComplete }: { name: string; label: string; type?: string; autoComplete?: string }) {
+function Field({ name, label, type = 'text', autoComplete, defaultValue }: { name: string; label: string; type?: string; autoComplete?: string; defaultValue?: string }) {
   return <label className="block space-y-1 text-sm font-medium text-gray-800">{label}
-    <input className={inputStyle} name={name} type={type} autoComplete={autoComplete} required />
+    <input className={inputStyle} name={name} type={type} autoComplete={autoComplete} defaultValue={defaultValue} required />
   </label>
 }
 function Message({ message }: { message: string }) {
@@ -41,46 +41,34 @@ export function LoginForm() {
     <ClearLegacyFragment />
     <form action={action} className="space-y-4">
       <Field name="login" label="사번 / 등록 아이디 / 이메일" autoComplete="username" />
-      <Field name="password" label="비밀번호" type="password" autoComplete="current-password" />
       <Message message={message} />
       <Submit pending={pending}>로그인</Submit>
     </form>
     <div className="flex flex-wrap gap-4 text-sm underline text-gray-600">
-      <Link href="/auth/verify">초대 코드 인증</Link>
-      <Link href="/auth/verify?mode=recovery">비밀번호 재설정</Link>
+      <Link href="/auth/verify">이메일 인증 코드 입력</Link>
+      <Link href="/auth/verify?mode=invite">초대 코드 인증</Link>
     </div>
-    <p className="text-sm text-gray-500">관리자가 등록한 계정만 이용할 수 있습니다.</p>
+    <p className="text-sm text-gray-500">관리자가 등록한 계정만 이용할 수 있습니다. 새 브라우저에서는 이메일 인증이 필요합니다.</p>
   </AuthCard>
 }
-export function VerifyForm({ initialRecovery }: { initialRecovery: boolean }) {
-  const [recovery, setRecovery] = useState(initialRecovery)
+export function VerifyForm({ initialInvite, initialLogin }: { initialInvite: boolean; initialLogin: string }) {
+  const [invite, setInvite] = useState(initialInvite)
   const [message, action, pending] = useActionState(verifyCode, '')
-  const [recoveryMessage, recoveryAction, recoveryPending] = useActionState(requestRecovery, '')
-  return <AuthCard title={recovery ? '비밀번호 재설정' : '초대 코드 인증'}>
+  const [sendMessage, sendAction, sendPending] = useActionState(requestCode, '')
+  return <AuthCard title="이메일 인증">
     <ClearLegacyFragment />
-    <div className="flex gap-3 text-sm"><button type="button" onClick={() => setRecovery(false)} className="underline">초대 코드</button><button type="button" onClick={() => setRecovery(true)} className="underline">재설정 코드</button></div>
-    {recovery && <form action={recoveryAction} className="space-y-3 border-b pb-4">
-      <Field name="login" label="사번 / 등록 아이디 / 이메일" autoComplete="username" />
-      <Message message={recoveryMessage} /><Submit pending={recoveryPending}>재설정 코드 발송</Submit>
+    <p className="text-sm text-gray-600">받은 이메일의 인증 코드를 입력하세요.</p>
+    <div className="flex gap-3 text-sm"><button type="button" onClick={() => setInvite(false)} className="underline">로그인 코드</button><button type="button" onClick={() => setInvite(true)} className="underline">초대 코드</button></div>
+    {!invite && <form action={sendAction} className="space-y-3 border-b pb-4">
+      <Field name="login" label="사번 / 등록 아이디 / 이메일" autoComplete="username" defaultValue={initialLogin} />
+      <Message message={sendMessage} /><Submit pending={sendPending}>인증 코드 다시 발송</Submit>
     </form>}
     <form action={action} className="space-y-4">
-      <input type="hidden" name="purpose" value={recovery ? 'recovery' : 'invite'} />
-      <Field name="login" label="사번 / 등록 아이디 / 이메일" autoComplete="username" />
+      <input type="hidden" name="purpose" value={invite ? 'invite' : 'email'} />
+      <Field name="login" label="사번 / 등록 아이디 / 이메일" autoComplete="username" defaultValue={initialLogin} />
       <Field name="code" label="메일 인증 코드" autoComplete="one-time-code" />
-      <Message message={message} /><Submit pending={pending}>인증 및 비밀번호 설정</Submit>
-    </form>
-    <Link className="text-sm underline" href="/login">로그인으로 돌아가기</Link>
-  </AuthCard>
-}
-export function PasswordForm() {
-  const [message, action, pending] = useActionState(setPassword, '')
-  return <AuthCard title="비밀번호 설정">
-    <ClearLegacyFragment />
-    <form action={action} className="space-y-4">
-      <p className="text-sm text-gray-600">12자 이상의 비밀번호를 설정하세요. 완료 후 새 비밀번호로 로그인합니다.</p>
-      <Field name="password" label="새 비밀번호" type="password" autoComplete="new-password" />
-      <Field name="confirm" label="비밀번호 확인" type="password" autoComplete="new-password" />
-      <Message message={message} /><Submit pending={pending}>비밀번호 저장</Submit>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="remember" value="yes" defaultChecked className="mt-1" /><span>이 브라우저 기억하기 (90일). 공용 PC에서는 선택을 해제하세요.</span></label>
+      <Message message={message} /><Submit pending={pending}>인증 및 로그인</Submit>
     </form>
     <Link className="text-sm underline" href="/login">로그인으로 돌아가기</Link>
   </AuthCard>
