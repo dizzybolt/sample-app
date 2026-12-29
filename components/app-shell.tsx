@@ -31,7 +31,7 @@ import {
   Gift,
   RotateCcw,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { logout, forgetDevice } from '@/lib/auth/actions'
@@ -106,6 +106,9 @@ const menuSections = [
   },
 ]
 
+const LOGOUT_SIGNAL = 'bhpc-oma:logout'
+const LOGOUT_PENDING = 'bhpc-oma:logout-pending'
+
 interface AppShellProps {
   children: React.ReactNode
 }
@@ -113,6 +116,46 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname()
   const [isOpen, setIsOpen] = useState(false)
+  const logoutPending = useRef(false)
+
+  function markLogoutPending() {
+    logoutPending.current = true
+    try { sessionStorage.setItem(LOGOUT_PENDING, '1') } catch { /* storage may be restricted */ }
+  }
+
+  useEffect(() => {
+    const isAuthPage = pathname === '/login' || pathname.startsWith('/auth/')
+    const onLogout = () => {
+      if (!isAuthPage) window.location.replace('/login')
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LOGOUT_SIGNAL && event.newValue) onLogout()
+    }
+    window.addEventListener('storage', onStorage)
+    let channel: BroadcastChannel | undefined
+    try {
+      channel = new BroadcastChannel(LOGOUT_SIGNAL)
+      channel.onmessage = onLogout
+    } catch { /* localStorage provides a fallback */ }
+
+    // Notify other tabs only after the server action redirects to login.
+    if (isAuthPage) {
+      let pending = logoutPending.current
+      try {
+        pending = pending || sessionStorage.getItem(LOGOUT_PENDING) === '1'
+        sessionStorage.removeItem(LOGOUT_PENDING)
+      } catch { /* preserve in-memory state */ }
+      logoutPending.current = false
+      if (pending && pathname === '/login') {
+        try { channel?.postMessage('signed-out') } catch { /* storage fallback */ }
+        try { localStorage.setItem(LOGOUT_SIGNAL, crypto.randomUUID()) } catch { /* server still enforces logout */ }
+      }
+    }
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      channel?.close()
+    }
+  }, [pathname])
 
   const getActiveSectionKeys = () =>
     menuSections
@@ -197,8 +240,8 @@ export function AppShell({ children }: AppShellProps) {
           )
         })}
       </nav>
-      <form action={logout} className="mt-auto border-t pt-3"><button className="w-full rounded-lg px-3 py-2 text-left text-sm text-gray-600 hover:bg-gray-100">로그아웃</button></form>
-      <form action={forgetDevice}><button className="w-full rounded-lg px-3 py-2 text-left text-sm text-gray-600 hover:bg-gray-100">이 기기 등록 해제 및 로그아웃</button></form>
+      <form action={logout} onSubmit={markLogoutPending} className="mt-auto border-t pt-3"><button className="w-full rounded-lg px-3 py-2 text-left text-sm text-gray-600 hover:bg-gray-100">로그아웃</button></form>
+      <form action={forgetDevice} onSubmit={markLogoutPending}><button className="w-full rounded-lg px-3 py-2 text-left text-sm text-gray-600 hover:bg-gray-100">이 기기 등록 해제 및 로그아웃</button></form>
     </aside>
   )
 
