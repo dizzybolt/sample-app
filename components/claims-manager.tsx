@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/error-message'
 import * as XLSX from 'xlsx'
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
@@ -345,8 +346,8 @@ export function ClaimsManager() {
         : allRows
 
       setRows(filteredRows)
-    } catch (error: any) {
-      alert(`클레임 통계 조회 실패\n\n${error.message}`)
+    } catch (error) {
+      alert(`클레임 통계 조회 실패\n\n${getErrorMessage(error)}`)
     } finally {
       setLoading(false)
     }

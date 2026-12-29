@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+
 export type BulkProgress = {
   total: number
   processed: number
@@ -7,7 +9,7 @@ export type BulkProgress = {
 }
 
 type BatchUpsertParams<T> = {
-  supabase: any
+  supabase: SupabaseClient
   tableName: string
   rows: T[]
   onConflict?: string

@@ -59,7 +59,10 @@ function Info({ label, value }: { label: string; value: string }) {
 
 export function SampleCard({ group, onEdit, onDelete }: SampleCardProps) {
   if (!group || !group.representative) return null
+  return <SampleCardContent group={group} onEdit={onEdit} onDelete={onDelete} />
+}
 
+function SampleCardContent({ group, onEdit, onDelete }: SampleCardProps) {
   const representative = group.representative
   const items = group.items || []
 

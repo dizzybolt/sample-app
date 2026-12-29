@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/error-message'
 import * as XLSX from 'xlsx'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import {
@@ -170,11 +171,6 @@ export function ReorderRecommendationsManager() {
   }, [currentPage, filteredModels])
 
   useEffect(() => {
-    if (pagedModels.length === 0) {
-      setImageUrls({})
-      return
-    }
-
     let cancelled = false
 
     const targets = pagedModels.flatMap((row) => [
@@ -356,13 +352,13 @@ export function ReorderRecommendationsManager() {
         endDate,
         description,
       })
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
       setModels([])
       setSelectedModel('')
       setErrorMessage(
         `발주추천 데이터를 불러오지 못했습니다: ${
-          error?.message || '알 수 없는 오류'
+          getErrorMessage(error) || '알 수 없는 오류'
         }`
       )
     } finally {
@@ -429,11 +425,11 @@ export function ReorderRecommendationsManager() {
       XLSX.writeFile(workbook, getSafeFileName(fileName), {
         bookType: 'xlsm',
       })
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
       window.alert(
         `엑셀 다운로드에 실패했습니다.\n\n${
-          error?.message || '알 수 없는 오류'
+          getErrorMessage(error) || '알 수 없는 오류'
         }`
       )
     } finally {
@@ -508,14 +504,13 @@ export function ReorderRecommendationsManager() {
   }
 
   useEffect(() => {
-    void loadRecommendations()
+    const timer = window.setTimeout(() => {
+      void loadRecommendations()
+    }, 0)
+    return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useEffect(() => {
-    setCurrentPage(1)
-    setSelectedModel('')
-  }, [keyword])
 
   return (
     <div className="space-y-5">
@@ -685,7 +680,7 @@ export function ReorderRecommendationsManager() {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <Input
                 value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
+                onChange={(event) => { setKeyword(event.target.value); setCurrentPage(1); setSelectedModel('') }}
                 placeholder="모델명 또는 SKU 검색"
                 className="pl-9"
               />

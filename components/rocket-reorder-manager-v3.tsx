@@ -112,7 +112,7 @@ export function RocketReorderManagerV3(){
     finally{ setLoading(false) }
   }
 
-  useEffect(()=>{ void loadData() /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[])
+  useEffect(()=>{ const timer = window.setTimeout(() => { void loadData() }, 0); return () => window.clearTimeout(timer) /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[])
 
   const analysisDays=useMemo(()=>dayCount(startDate,endDate),[startDate,endDate])
   const safeTargetSalesDays=Math.max(1,Number(targetSalesDays)||1)
@@ -136,7 +136,7 @@ export function RocketReorderManagerV3(){
   const filtered=useMemo(()=>{ const k=keyword.trim().toUpperCase(); return models.filter(m=>(!onlyReorder||m.reorderQty>0)&&(!k||m.model.includes(k)||m.skuRows.some(s=>s.sku.includes(k)))) },[keyword,models,onlyReorder])
   const totalPages=Math.max(1,Math.ceil(filtered.length/MODEL_PAGE_SIZE))
   const paged=filtered.slice((page-1)*MODEL_PAGE_SIZE,page*MODEL_PAGE_SIZE)
-  useEffect(()=>{ if(page>totalPages)setPage(totalPages) },[page,totalPages])
+  if(page>totalPages)setPage(totalPages)
   const totals=useMemo(()=>({models:models.length,shipped:models.reduce((a,b)=>a+b.shippedQty,0),stock:models.reduce((a,b)=>a+b.stockQty,0),reorder:models.reduce((a,b)=>a+b.reorderQty,0)}),[models])
 
   function preset(days:number){ setStartDate(getDaysAgo(days)); setEndDate(getToday()); setPage(1) }

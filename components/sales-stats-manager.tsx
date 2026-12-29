@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/error-message'
 import { useEffect, useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
 import {
@@ -162,7 +163,7 @@ async function loadSalesStatsTemplateWorkbook() {
     cellStyles: true,
   })
 
-  if (!(workbook as any).vbaraw) {
+  if (!workbook.vbaraw) {
     throw new Error(
       '주문통계 템플릿에 VBA 프로젝트가 없습니다. sales-stats-template-base.xlsm을 확인해 주세요.'
     )
@@ -186,17 +187,17 @@ function setWorksheetVisibility(
   visibleSheetNames: string[]
 ) {
   const visibleSet = new Set(visibleSheetNames)
-  const workbookMeta = (workbook as any).Workbook
+  const workbookMeta = workbook.Workbook
 
   if (!workbookMeta) return
 
-  workbookMeta.Sheets = workbookMeta.Sheets || []
+  const sheetMetadata = (workbookMeta.Sheets ||= [])
 
   workbook.SheetNames.forEach((sheetName, index) => {
-    workbookMeta.Sheets[index] = workbookMeta.Sheets[index] || {}
+    sheetMetadata[index] = sheetMetadata[index] || {}
 
     // 0 = visible, 2 = VeryHidden
-    workbookMeta.Sheets[index].Hidden = visibleSet.has(sheetName) ? 0 : 2
+    sheetMetadata[index].Hidden = visibleSet.has(sheetName) ? 0 : 2
   })
 }
 
@@ -380,10 +381,10 @@ export function SalesStatsManager() {
 
       setRocketAmount(appliedRocketAmount)
       setRocketQty(appliedRocketQty)
-    } catch (error: any) {
+    } catch (error) {
       alert(`주문통계 조회 실패
 
-${error.message}`)
+${getErrorMessage(error)}`)
     } finally {
       setLoading(false)
     }
@@ -406,8 +407,11 @@ ${error.message}`)
   }
 
   useEffect(() => {
-    loadData()
-    fetchShopOptions()
+    const timer = window.setTimeout(() => {
+      loadData()
+      fetchShopOptions()
+    }, 0)
+    return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -679,8 +683,8 @@ ${error.message}`)
         workbook,
         makeSalesStatsFileName(fileLabel, startDate, endDate)
       )
-    } catch (error: any) {
-      alert(`Excel 다운로드 실패\n\n${error?.message || error}`)
+    } catch (error) {
+      alert(`Excel 다운로드 실패\n\n${getErrorMessage(error) || error}`)
     } finally {
       setImageLoading(false)
     }
@@ -759,8 +763,8 @@ ${error.message}`)
         workbook,
         makeSalesStatsFileName('주문통계_전체', startDate, endDate)
       )
-    } catch (error: any) {
-      alert(`전체 Excel 다운로드 실패\n\n${error?.message || error}`)
+    } catch (error) {
+      alert(`전체 Excel 다운로드 실패\n\n${getErrorMessage(error) || error}`)
     } finally {
       setImageLoading(false)
     }
@@ -772,15 +776,10 @@ ${error.message}`)
       ...skuTop100.map((item) => ({ sku: item.label })),
     ]
 
-    if (targets.length === 0) {
-      setImageUrls(new Map())
-      return
-    }
-
     let cancelled = false
-    setImageLoading(true)
-
-    void fetchProductImageMap(supabase, targets)
+    const timer = window.setTimeout(() => {
+      setImageLoading(true)
+      void fetchProductImageMap(supabase, targets)
       .then((imageMap) => {
         if (!cancelled) setImageUrls(imageMap)
       })
@@ -792,7 +791,9 @@ ${error.message}`)
         if (!cancelled) setImageLoading(false)
       })
 
+    }, 0)
     return () => {
+      window.clearTimeout(timer)
       cancelled = true
     }
   }, [modelTop100, skuTop100])

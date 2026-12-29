@@ -176,7 +176,10 @@ export function InboundSheetClient({
       .at(-1) || '-'
 
   useEffect(() => {
-    fetchWarehouses()
+    const timer = window.setTimeout(() => {
+      fetchWarehouses()
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [])
 
   const [inboundDate, setInboundDate] = useState(

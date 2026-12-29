@@ -19,9 +19,6 @@ export function WarehouseManager() {
 
   const [loading, setLoading] = useState(false)
 
-  useEffect(() => {
-    fetchWarehouses()
-  }, [])
 
   async function fetchWarehouses() {
     const { data } = await supabase
@@ -82,6 +79,13 @@ export function WarehouseManager() {
 
     await fetchWarehouses()
   }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetchWarehouses()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   return (
     <div className="space-y-6">

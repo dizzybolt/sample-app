@@ -98,7 +98,7 @@ export function ProductMasterManager() {
   const toNumber = Math.min(currentPage * PAGE_SIZE, totalCount)
 
   const applyFilters = useCallback(
-    (baseQuery: any) => {
+    <T extends { or(filters: string): T; eq(column: string, value: string | boolean): T },>(baseQuery: T) => {
       let query = baseQuery
       const keyword = searchTerm.trim()
 
@@ -153,7 +153,10 @@ export function ProductMasterManager() {
   }, [applyFilters, currentPage, supabase])
 
   useEffect(() => {
-    fetchProducts()
+    const timer = window.setTimeout(() => {
+      fetchProducts()
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [fetchProducts])
 
   useEffect(() => {
@@ -167,9 +170,7 @@ export function ProductMasterManager() {
       })
   }, [supabase])
 
-  useEffect(() => {
-    if (currentPage > totalPages) setCurrentPage(totalPages)
-  }, [currentPage, totalPages])
+  if (currentPage > totalPages) setCurrentPage(totalPages)
 
   function resetForm() {
     setEditingId(null)
@@ -269,7 +270,7 @@ export function ProductMasterManager() {
     const buffer = await file.arrayBuffer()
     const workbook = XLSX.read(buffer, { type: 'array' })
     const worksheet = workbook.Sheets[workbook.SheetNames[0]]
-    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, {
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
       defval: '',
     })
 

@@ -51,17 +51,17 @@ function getNoteColumn(tab: TabType) {
 function normalizeRows(
   rows: BrandCode[] | CategoryCode[] | SeasonCode[] | YearCode[]
 ): CodeRow[] {
-  return rows.map((row: any) => ({
+  return rows.map((row) => ({
     id: row.id,
     sort_no: row.sort_no ?? 0,
     code: row.code || '',
     name:
-      row.type ||
-      row.category_name ||
-      row.year_label ||
-      row.season_name ||
+      ('type' in row ? row.type : '') ||
+      ('category_name' in row ? row.category_name : '') ||
+      ('year_label' in row ? row.year_label : '') ||
+      ('season_name' in row ? row.season_name : '') ||
       '',
-    note: row.description || row.note || '',
+    note: ('description' in row ? row.description : '') || ('note' in row ? row.note : '') || '',
     is_active: row.is_active ?? true,
   }))
 }
@@ -86,10 +86,6 @@ export function ModelCodeManager() {
     is_active: true,
   })
 
-  useEffect(() => {
-    fetchAll()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   const currentRows = useMemo(() => {
     if (tab === 'brand') return normalizeRows(brandCodes)
@@ -236,6 +232,14 @@ export function ModelCodeManager() {
           : '구분'
 
   const noteLabel = tab === 'brand' ? '설명문' : '비고'
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetchAll()
+    }, 0)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return (
     <div className="space-y-5">

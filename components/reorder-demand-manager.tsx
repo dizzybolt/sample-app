@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/error-message'
 import * as XLSX from 'xlsx'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -511,11 +512,6 @@ export function ReorderDemandManager() {
   )
 
   useEffect(() => {
-    if (pagedModels.length === 0) {
-      setImageUrls({})
-      return
-    }
-
     let cancelled = false
     const targets = pagedModels.map((row) => ({ modelName: row.model }))
 
@@ -589,10 +585,10 @@ export function ReorderDemandManager() {
       XLSX.writeFile(workbook, getSafeFileName(fileName), {
         bookType: 'xlsm',
       })
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
       window.alert(
-        `엑셀 다운로드에 실패했습니다.\\n\\n${error?.message || '알 수 없는 오류'}`
+        `엑셀 다운로드에 실패했습니다.\\n\\n${getErrorMessage(error) || '알 수 없는 오류'}`
       )
     } finally {
       setExporting(false)
@@ -662,7 +658,7 @@ export function ReorderDemandManager() {
       return
     }
 
-    const cloneStyle = (value: any) => {
+    const cloneStyle = (value: unknown) => {
       if (!value) return undefined
       return JSON.parse(JSON.stringify(value))
     }
@@ -672,8 +668,8 @@ export function ReorderDemandManager() {
       sourceAddress: string,
       targetAddress: string
     ) => {
-      const source = sheet[sourceAddress] as any
-      const target = (sheet[targetAddress] || { t: 's', v: '' }) as any
+      const source = sheet[sourceAddress] as XLSX.CellObject
+      const target = (sheet[targetAddress] || { t: 's', v: '' }) as XLSX.CellObject
       if (source?.s !== undefined) target.s = cloneStyle(source.s)
       if (source?.z !== undefined) target.z = source.z
       sheet[targetAddress] = target
@@ -685,8 +681,8 @@ export function ReorderDemandManager() {
       value: string | number | null | undefined,
       styleFrom?: string
     ) => {
-      const source = (styleFrom ? sheet[styleFrom] : sheet[address]) as any
-      const cell: any = {
+      const source = (styleFrom ? sheet[styleFrom] : sheet[address]) as XLSX.CellObject
+      const cell: XLSX.CellObject = {
         t: typeof value === 'number' ? 'n' : 's',
         v: value ?? '',
       }
@@ -702,8 +698,8 @@ export function ReorderDemandManager() {
       styleFrom?: string,
       cachedValue: number = 0
     ) => {
-      const source = (styleFrom ? sheet[styleFrom] : sheet[address]) as any
-      const cell: any = {
+      const source = (styleFrom ? sheet[styleFrom] : sheet[address]) as XLSX.CellObject
+      const cell: XLSX.CellObject = {
         t: 'n',
         f: formula,
         v: cachedValue,
@@ -723,7 +719,7 @@ export function ReorderDemandManager() {
       for (let row = startRow; row <= endRow; row += 1) {
         for (let col = startCol; col <= endCol; col += 1) {
           const address = XLSX.utils.encode_cell({ r: row - 1, c: col })
-          const cell = sheet[address] as any
+          const cell = sheet[address] as XLSX.CellObject
           if (!cell) continue
           delete cell.f
           delete cell.w
@@ -825,29 +821,29 @@ export function ReorderDemandManager() {
       const workbook = XLSX.read(formatBuffer, {
         type: 'array',
         cellStyles: true,
-      }) as XLSX.WorkBook & { vbaraw?: any }
+      })
 
       // Reuse the already-tested VBA project from reorder-demand-template.xlsm.
-      const macroRaw = (macroWorkbook as any).vbaraw
+      const macroRaw = macroWorkbook.vbaraw
       if (!macroRaw) {
         throw new Error(
           '기존 시즌수요 XLSM 템플릿에서 VBA 프로젝트를 찾지 못했습니다.'
         )
       }
-      ;(workbook as any).vbaraw = macroRaw
+      ;workbook.vbaraw = macroRaw
 
       // Keep the workbook VBA CodeName paired with vbaProject.bin.
-      const macroMeta = (macroWorkbook as any).Workbook
-      const workbookMeta = ((workbook as any).Workbook ||= {})
+      const macroMeta = macroWorkbook.Workbook
+      const workbookMeta: NonNullable<XLSX.WorkBook["Workbook"]> & { CalcPr?: Record<string, string> } = (workbook.Workbook ||= {})
       workbookMeta.WBProps ||= {}
       if (macroMeta?.WBProps?.CodeName) {
         workbookMeta.WBProps.CodeName = macroMeta.WBProps.CodeName
       }
 
-      workbookMeta.Sheets ||= []
+      const sheetMetadata = (workbookMeta.Sheets ||= [])
       workbook.SheetNames.forEach((_name, index) => {
-        workbookMeta.Sheets[index] ||= {}
-        workbookMeta.Sheets[index].CodeName = `Sheet${index + 1}`
+        sheetMetadata[index] ||= {}
+        sheetMetadata[index].CodeName = `Sheet${index + 1}`
       })
       workbookMeta.CalcPr = {
         ...(workbookMeta.CalcPr || {}),
@@ -1413,11 +1409,11 @@ export function ReorderDemandManager() {
           cellStyles: true,
         }
       )
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
       window.alert(
         `모델 상세 엑셀 다운로드에 실패했습니다.\n\n${
-          error?.message || '알 수 없는 오류'
+          getErrorMessage(error) || '알 수 없는 오류'
         }`
       )
     } finally {
@@ -1546,9 +1542,9 @@ export function ReorderDemandManager() {
       setValidationReferences(references)
       setValidationFileName(file.name)
       setValidationOpen(true)
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
-      window.alert(`검증 파일을 읽지 못했습니다.\\n\\n${error?.message || '알 수 없는 오류'}`)
+      window.alert(`검증 파일을 읽지 못했습니다.\\n\\n${getErrorMessage(error) || '알 수 없는 오류'}`)
     } finally {
       if (validationFileInputRef.current) validationFileInputRef.current.value = ''
     }
@@ -1675,13 +1671,13 @@ export function ReorderDemandManager() {
         claim: getLatestDate(claimRows, (row) => row.claim_date),
         stock: latestStockDate,
       })
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
       setModels([])
       setSelectedModel('')
       setErrorMessage(
         `시즌수요 발주추천 데이터를 불러오지 못했습니다: ${
-          error?.message || '알 수 없는 오류'
+          getErrorMessage(error) || '알 수 없는 오류'
         }`
       )
     } finally {
@@ -1690,7 +1686,10 @@ export function ReorderDemandManager() {
   }
 
   useEffect(() => {
-    void loadRecommendations()
+    const timer = window.setTimeout(() => {
+      void loadRecommendations()
+    }, 0)
+    return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -1986,7 +1985,7 @@ export function ReorderDemandManager() {
         </div>
 
         <div className="border-t px-4 py-3 text-xs text-gray-500">
-          비교대상 {validationTotals.comparable}개 · 예외 {validationTotals.exception}개 · 기준일치(완전일치+±1개월) {validationTotals.exact + validationTotals.within1}개 · 차이가 나는 경계월의 순판매가 모두 max(5장, 해당 모델 월 Peak의 5%) 이하이면 '저판매 경계차이'로 분리합니다. 시즌 중심 차이가 4개월 이상이면 '다른 시즌 선택'입니다. 자동선정 기간은 참고 기준이며 사용자가 시즌/오프라인 정보에 따라 보완 수정할 수 있습니다.
+          비교대상 {validationTotals.comparable}개 · 예외 {validationTotals.exception}개 · 기준일치(완전일치+±1개월) {validationTotals.exact + validationTotals.within1}개 · 차이가 나는 경계월의 순판매가 모두 max(5장, 해당 모델 월 Peak의 5%) 이하이면 &apos;저판매 경계차이&apos;로 분리합니다. 시즌 중심 차이가 4개월 이상이면 &apos;다른 시즌 선택&apos;입니다. 자동선정 기간은 참고 기준이며 사용자가 시즌/오프라인 정보에 따라 보완 수정할 수 있습니다.
         </div>
       </section>
 
