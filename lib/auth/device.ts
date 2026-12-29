@@ -2,6 +2,7 @@ import 'server-only'
 import { createHash, randomBytes } from 'node:crypto'
 import { createClient as createAdminClient, type Session } from '@supabase/supabase-js'
 import { cookies } from 'next/headers'
+import { parseOtpRequest, type OtpRequest } from './otp'
 
 export const DEVICE_COOKIE = '__Host-oma-device'
 export const PENDING_COOKIE = '__Host-oma-login'
@@ -37,8 +38,13 @@ export function issuedIdentity(session: Session | null, email: string) {
 export async function rememberDevice(raw: string) {
   ;(await cookies()).set(DEVICE_COOKIE, raw, { ...cookieOptions, maxAge: DEVICE_SECONDS })
 }
-export async function rememberLogin(login: string) {
-  ;(await cookies()).set(PENDING_COOKIE, login, { ...cookieOptions, maxAge: 600 })
+export async function rememberLogin(request: OtpRequest) {
+  // This cookie only carries the UI request context; it never authorizes access.
+  const maxAge = Math.max(120, Math.ceil((request.expiresAt - Date.now()) / 1000) + 120)
+  ;(await cookies()).set(PENDING_COOKIE, JSON.stringify(request), { ...cookieOptions, maxAge })
+}
+export async function pendingLogin() {
+  return parseOtpRequest((await cookies()).get(PENDING_COOKIE)?.value)
 }
 export async function forgetCookie(name: string) {
   ;(await cookies()).set(name, '', { ...cookieOptions, maxAge: 0 })

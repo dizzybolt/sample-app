@@ -9,6 +9,8 @@ export function resolveLoginEmail(input: string): string | null {
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)) return id
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) return null
   const domain = process.env.BHPC_LOGIN_EMAIL_DOMAIN || 'bh-poloclub.com'
+  // Numeric employee IDs always use the company convention, preserving leading zeros.
+  if (/^\d+$/.test(id)) return 'a' + id + '@' + domain.toLowerCase()
   // Optional server-only mapping for non-company email accounts.
   try {
     const aliases: unknown = JSON.parse(process.env.BHPC_LOGIN_ID_ALIASES || '{}')
@@ -17,7 +19,7 @@ export function resolveLoginEmail(input: string): string | null {
       return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email.toLowerCase() : null
     }
   } catch { return null }
-  return id + '@' + domain
+  return id + '@' + domain.toLowerCase()
 }
 
 export function nextForAccess(state: AccessState): string {

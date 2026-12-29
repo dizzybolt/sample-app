@@ -5,7 +5,8 @@ import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { resolveLoginEmail } from './access'
-import { DEVICE_COOKIE, PENDING_COOKIE, deviceAdmin, deviceRpc, hashDevice, newDevice, issuedIdentity, rememberDevice, rememberLogin, forgetCookie } from './device'
+import { createOtpRequest, type OtpRequestState } from './otp'
+import { DEVICE_COOKIE, PENDING_COOKIE, deviceAdmin, deviceRpc, hashDevice, newDevice, issuedIdentity, rememberDevice, rememberLogin, pendingLogin, forgetCookie } from './device'
 
 const genericError = '입력 정보를 확인하거나 관리자에게 문의해 주세요.'
 const serviceError = '현재 로그인 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
@@ -67,22 +68,40 @@ export async function login(_: string, form: FormData): Promise<string> {
       return serviceError
     }
   }
+  const requestedAt = Date.now()
+  const previous = await pendingLogin()
+  if (previous && resolveLoginEmail(previous.login) === email && previous.resendAt > requestedAt) {
+    await rememberLogin({ ...previous, login: loginId })
+    redirect('/auth/verify')
+  }
   if (!await sendCode(email)) return serviceError
-  await rememberLogin(loginId)
+  await rememberLogin(createOtpRequest(loginId, requestedAt, process.env.BHPC_EMAIL_OTP_EXPIRY_SECONDS))
   redirect('/auth/verify')
 }
 
-export async function requestCode(_: string, form: FormData): Promise<string> {
-  const email = resolveLoginEmail(String(form.get('login') || ''))
-  if (!email) return genericError
-  return await sendCode(email) ? mailMessage : serviceError
+export async function requestCode(_: OtpRequestState, form: FormData): Promise<OtpRequestState> {
+  const loginId = String(form.get('login') || '').trim()
+  const email = resolveLoginEmail(loginId)
+  if (!email || loginId.length > 254) return { message: genericError, request: null }
+  const previous = await pendingLogin()
+  const requestedAt = Date.now()
+  // Treat equivalent input formats as the same mailbox for the resend cooldown.
+  if (previous && resolveLoginEmail(previous.login) === email && previous.resendAt > requestedAt) {
+    const request = { ...previous, login: loginId }
+    await rememberLogin(request)
+    return { message: '잠시 후 다시 요청해 주세요. 이미 받은 최신 코드를 사용할 수 있습니다.', request }
+  }
+  if (!await sendCode(email)) return { message: serviceError, request: null }
+  const request = createOtpRequest(loginId, requestedAt, process.env.BHPC_EMAIL_OTP_EXPIRY_SECONDS)
+  await rememberLogin(request)
+  return { message: mailMessage, request }
 }
 
 export async function verifyCode(_: string, form: FormData): Promise<string> {
   const email = resolveLoginEmail(String(form.get('login') || ''))
   const token = String(form.get('code') || '').replace(/\s/g, '')
   const type = form.get('purpose') === 'invite' ? 'invite' : 'email'
-  if (!email || !/^\d{6,10}$/.test(token)) return genericError
+  if (!email || !/^\d{6,10}$/.test(token) || String(form.get('login') || '').length > 254) return genericError
   const admin = deviceAdmin()
   if (!admin) return serviceError
   const eligible = await deviceRpc(admin, 'eligible', email)
