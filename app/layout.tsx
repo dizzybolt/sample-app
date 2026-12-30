@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
 import { AppShell } from '@/components/app-shell'
 import './globals.css'
 
@@ -28,7 +27,6 @@ export default function RootLayout({
     <html lang="ko">
       <body className={`${geist.variable} ${geistMono.variable} antialiased`}>
         <AppShell>{children}</AppShell>
-        <Analytics />
       </body>
     </html>
   )

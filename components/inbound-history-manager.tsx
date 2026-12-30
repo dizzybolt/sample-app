@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/error-message'
 import { useEffect, useMemo, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -34,7 +35,7 @@ function formatDate(value?: string | null) {
   return `${year}.${month}.${day}`
 }
 
-function applyFilters(query: any, filters: InboundFilters) {
+function applyFilters<T extends { gte(column: string, value: string): T; lte(column: string, value: string): T; or(filters: string): T; eq(column: string, value: string): T }>(query: T, filters: InboundFilters) {
   let nextQuery = query
 
   if (filters.startDate) {
@@ -206,13 +207,13 @@ export function InboundHistoryManager() {
       setTotalCount(pageResult.count || 0)
       setTotalQty(nextTotalQty)
       setCurrentPage(page)
-    } catch (error: any) {
+    } catch (error) {
       console.error(error)
       setRows([])
       setTotalCount(0)
       setTotalQty(0)
       setErrorMessage(
-        `입고이력 조회에 실패했습니다: ${error?.message || '알 수 없는 오류'}`
+        `입고이력 조회에 실패했습니다: ${getErrorMessage(error) || '알 수 없는 오류'}`
       )
     } finally {
       setLoading(false)
@@ -261,10 +262,10 @@ export function InboundHistoryManager() {
     async function initialize() {
       try {
         await Promise.all([fetchFilterOptions(), loadData(1)])
-      } catch (error: any) {
+      } catch (error) {
         console.error(error)
         setErrorMessage(
-          `입고이력 초기화에 실패했습니다: ${error?.message || '알 수 없는 오류'}`
+          `입고이력 초기화에 실패했습니다: ${getErrorMessage(error) || '알 수 없는 오류'}`
         )
       }
     }

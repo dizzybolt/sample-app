@@ -1,5 +1,6 @@
 'use client'
 
+import { uploadFetch } from '@/lib/auth/upload'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useMemo, useState } from 'react'
@@ -237,7 +238,7 @@ export function OrderSheetClient({
       return
     }
 
-    const existingMerges = (worksheet['!merges'] || []) as any[]
+    const existingMerges = (worksheet['!merges'] || []) as XLSX.Range[]
     worksheet['!merges'] = existingMerges.filter(
       (merge) => Number(merge?.s?.r ?? 0) < 4
     )
@@ -325,7 +326,7 @@ export function OrderSheetClient({
       .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0))
       .filter((item) => {
         const memo = String(item.request_memo || '').trim()
-        const imageUrl = (item as any).previewUrl || item.request_image_url || ''
+        const imageUrl = item.previewUrl || item.request_image_url || ''
         return Boolean(memo || imageUrl)
       })
 
@@ -336,7 +337,7 @@ export function OrderSheetClient({
       ])
 
       normalizedRequestItems.forEach((item, index) => {
-        const imageUrl = (item as any).previewUrl || item.request_image_url || ''
+        const imageUrl = item.previewUrl || item.request_image_url || ''
 
         requestRows.push([
           getOriginalImageUrl(imageUrl),
@@ -392,7 +393,7 @@ export function OrderSheetClient({
     workbook.Sheets[newWorksheetName] = worksheet
     workbook.SheetNames[0] = newWorksheetName
 
-    const workbookMeta = (workbook as any).Workbook
+    const workbookMeta = workbook.Workbook
     if (workbookMeta?.Sheets?.[0]) {
       workbookMeta.Sheets[0].name = newWorksheetName
     }
@@ -599,7 +600,7 @@ const saveExtraRows = async () => {
     formData.append('china_code', chinaCode || 'NOCHINA')
     formData.append('color_code', 'ORDER_REQUEST')
 
-    const res = await fetch('https://sample-upload-api.onrender.com/upload-only', {
+    const res = await uploadFetch('upload-only', {
       method: 'POST',
       body: formData,
     })
@@ -701,7 +702,7 @@ const uploadOrderRequestImage = async (
   formData.append('china_code', chinaCode || 'NOCHINA')
   formData.append('color_code', 'ORDER_REQUEST')
 
-  const res = await fetch('https://sample-upload-api.onrender.com/upload-only', {
+  const res = await uploadFetch('upload-only', {
     method: 'POST',
     body: formData,
   })

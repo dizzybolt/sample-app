@@ -90,15 +90,6 @@ export function InventoryManager() {
     )
   }, [opsStocks])
 
-  useEffect(() => {
-    fetchWarehouses()
-    fetchOpsStocks()
-  }, [])
-
-  useEffect(() => {
-    searchInventory()
-  }, [currentPage, latestOpsStocks, warehouses])
-
   async function fetchInventoryLogs(sku: string) {
     if (selectedLogSku === sku) {
       setSelectedLogSku('')
@@ -157,25 +148,6 @@ export function InventoryManager() {
     }
 
     setWarehouses((data || []) as Warehouse[])
-  }
-
-  function applyInventoryKeyword(query: any, keyword: string) {
-    if (!keyword) return query
-
-    const keywords = keyword
-      .split(',')
-      .map((v) => v.trim())
-      .filter(Boolean)
-
-    if (keywords.length === 1) {
-      return query.ilike('sku', `%${keywords[0]}%`)
-    }
-
-    const conditions = keywords
-      .map((value) => `sku.ilike.%${value}%`)
-      .join(',')
-
-    return query.or(conditions)
   }
 
   function getSelectedWarehouseNames() {
@@ -599,7 +571,7 @@ export function InventoryManager() {
     const workbook = XLSX.read(buffer, { type: 'array' })
     const worksheet = workbook.Sheets[workbook.SheetNames[0]]
 
-    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, {
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
       defval: '',
     })
 
@@ -944,6 +916,21 @@ export function InventoryManager() {
     XLSX.utils.book_append_sheet(workbook, worksheet, '전체재고목록')
     XLSX.writeFile(workbook, `${terms.length ? '전체재고검색결과' : '전체재고목록'}_${getKoreaToday()}.xlsx`)
   }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetchWarehouses()
+      fetchOpsStocks()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      searchInventory()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [currentPage, latestOpsStocks, warehouses])
 
   return (
     <div className="space-y-6">

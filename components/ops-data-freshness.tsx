@@ -147,7 +147,10 @@ export function OpsDataFreshness({
   }
 
   useEffect(() => {
-    fetchLogs()
+    const timer = window.setTimeout(() => {
+      fetchLogs()
+    }, 0)
+    return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

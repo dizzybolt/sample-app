@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+
 export type ProductImageLookupRow = {
   model_name: string
   color_code: string | null
@@ -39,7 +41,7 @@ export function getImageTarget(target: ImageTarget) {
 }
 
 export async function fetchProductImageMap(
-  supabase: any,
+  supabase: SupabaseClient,
   targets: ImageTarget[],
   options: { modelOnly?: boolean } = {}
 ) {

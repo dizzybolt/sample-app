@@ -163,7 +163,10 @@ export function RocketReorderManager() {
   }
 
   useEffect(() => {
-    void loadData()
+    const timer = window.setTimeout(() => {
+      void loadData()
+    }, 0)
+    return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -269,9 +272,7 @@ export function RocketReorderManager() {
     return filteredModels.slice(from, from + MODEL_PAGE_SIZE)
   }, [currentPage, filteredModels])
 
-  useEffect(() => {
-    if (currentPage > totalPages) setCurrentPage(totalPages)
-  }, [currentPage, totalPages])
+  if (currentPage > totalPages) setCurrentPage(totalPages)
 
   const totals = useMemo(
     () => ({

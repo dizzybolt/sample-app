@@ -1,5 +1,6 @@
 'use client'
 
+import { getErrorMessage } from '@/lib/error-message'
 import * as XLSX from 'xlsx'
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
@@ -117,8 +118,8 @@ export function GiftShipmentManager() {
       })
 
       setSalesRows(data)
-    } catch (error: any) {
-      alert(`사은품 출고내역 조회 실패\n\n${error.message}`)
+    } catch (error) {
+      alert(`사은품 출고내역 조회 실패\n\n${getErrorMessage(error)}`)
     } finally {
       setLoading(false)
     }

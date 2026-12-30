@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { resolveLoginEmail } from '../lib/auth/access.ts'
+import { createOtpRequest, formatRemaining, otpDuration, parseOtpRequest, remainingSeconds, sameLogin } from '../lib/auth/otp.ts'
+
+delete process.env.BHPC_LOGIN_EMAIL_DOMAIN
+process.env.BHPC_LOGIN_ID_ALIASES = JSON.stringify({ manager: 'example@gmail.com', '0052': 'wrong@example.test' })
+assert.equal(resolveLoginEmail('0052'), 'a0052@bh-poloclub.com')
+assert.equal(resolveLoginEmail('  A0052  '), 'a0052@bh-poloclub.com')
+assert.equal(resolveLoginEmail(' A0052@BH-POLOCLUB.COM '), 'a0052@bh-poloclub.com')
+assert.equal(resolveLoginEmail('0000'), 'a0000@bh-poloclub.com')
+assert.equal(resolveLoginEmail('manager'), 'example@gmail.com')
+assert.equal(resolveLoginEmail('example@gmail.com'), 'example@gmail.com')
+assert.equal(resolveLoginEmail('some.name'), 'some.name@bh-poloclub.com')
+assert.equal(resolveLoginEmail('someone@'), null)
+assert.equal(resolveLoginEmail(''), null)
+assert.equal(resolveLoginEmail('0052;DROP'), null)
+process.env.BHPC_LOGIN_EMAIL_DOMAIN = 'EXAMPLE.TEST'
+assert.equal(resolveLoginEmail('0052'), 'a0052@example.test')
+assert.equal(resolveLoginEmail('manager'), 'example@gmail.com')
+assert.deepEqual(otpDuration(undefined), {seconds: 3600, configured: false})
+assert.deepEqual(otpDuration('600'), {seconds: 600, configured: true})
+for (const bad of ['0', '-5', 'abc', '90000', '10.5']) assert.equal(otpDuration(bad).configured, false)
+const t = 1234000
+const req = createOtpRequest(' 0052 ', t, '600')
+assert.equal(req.login, '0052')
+assert.equal(req.expiresAt, t + 600000)
+assert.equal(req.resendAt, t + 60000)
+assert.equal(remainingSeconds(req.expiresAt, t), 600)
+assert.equal(remainingSeconds(req.expiresAt, t+599100), 1)
+assert.equal(remainingSeconds(req.expiresAt, t+600001), 0)
+assert.equal(formatRemaining(600), '10:00')
+assert.equal(formatRemaining(0), '00:00')
+assert.equal(formatRemaining(3600), '60:00')
+assert.deepEqual(parseOtpRequest(JSON.stringify(req)), req)
+assert.equal(parseOtpRequest('0052'), null)
+assert.equal(parseOtpRequest(JSON.stringify({...req, expiresAt: t-1})), null)
+assert.equal(parseOtpRequest(JSON.stringify({...req, resendAt: t})), null)
+assert.equal(parseOtpRequest(JSON.stringify({...req, login: ''})), null)
+assert.equal(sameLogin(' A0052 ', 'a0052'), true)
+assert.equal(sameLogin('a0052', 'a0053'), false)
+console.log('PASS: numeric employee ID, registration aliases, full email, invalid input, request expiry and resend timestamps, safe cookie parsing and countdown')

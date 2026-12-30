@@ -1,5 +1,6 @@
 'use client'
 
+import { uploadFetch } from '@/lib/auth/upload'
 import { useRef, useState } from 'react'
 import Image from 'next/image'
 import Cropper from 'react-easy-crop'
@@ -392,8 +393,8 @@ export function SampleForm({
     const timeoutId = setTimeout(() => controller.abort(), 60000)
 
     try {
-      const res = await fetch(
-        'https://sample-upload-api.onrender.com/upload-image',
+      const res = await uploadFetch(
+        'upload-image',
         {
           method: 'POST',
           body: formData,
@@ -435,8 +436,8 @@ export function SampleForm({
   const timeoutId = setTimeout(() => controller.abort(), 60000)
 
   try {
-    const res = await fetch(
-      'https://sample-upload-api.onrender.com/upload-only',
+    const res = await uploadFetch(
+      'upload-only',
       {
         method: 'POST',
         body: formData,

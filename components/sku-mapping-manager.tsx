@@ -69,10 +69,10 @@ export function SkuMappingManager() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage])
 
-  useEffect(() => {
-    const nextSku = buildSku(modelName, colorCode, sizeCode)
+  function updateSkuParts(nextModel: string, nextColor: string, nextSize: string) {
+    const nextSku = buildSku(nextModel, nextColor, nextSize)
     if (!editingId && nextSku) setSku(nextSku)
-  }, [modelName, colorCode, sizeCode, editingId])
+  }
 
   async function searchMappings() {
     let query = supabase
@@ -217,7 +217,7 @@ export function SkuMappingManager() {
     const workbook = XLSX.read(buffer, { type: 'array' })
     const worksheet = workbook.Sheets[workbook.SheetNames[0]]
 
-    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, {
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
       defval: '',
     })
 
@@ -344,7 +344,7 @@ export function SkuMappingManager() {
     if (!ok) return
 
     const keyword = searchTerm.trim()
-    const targetItems: any[] = []
+    const targetItems: SkuMapping[] = []
 
     let page = 0
     const FETCH_LIMIT = 1000 // Supabase 안전 최대 제한폭
@@ -439,10 +439,10 @@ export function SkuMappingManager() {
         <div className="mt-4 grid gap-3 md:grid-cols-4">
           <Input value={itemNo} onChange={(e) => setItemNo(e.target.value)} placeholder="품번번호" />
           <Input value={singleNo} onChange={(e) => setSingleNo(e.target.value)} placeholder="단품번호" />
-          <Input value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="모델명" />
-          <Input value={colorCode} onChange={(e) => setColorCode(e.target.value)} placeholder="색상코드" />
+          <Input value={modelName} onChange={(e) => { setModelName(e.target.value); updateSkuParts(e.target.value, colorCode, sizeCode) }} placeholder="모델명" />
+          <Input value={colorCode} onChange={(e) => { setColorCode(e.target.value); updateSkuParts(modelName, e.target.value, sizeCode) }} placeholder="색상코드" />
           <Input value={colorName} onChange={(e) => setColorName(e.target.value)} placeholder="색상명" />
-          <Input value={sizeCode} onChange={(e) => setSizeCode(e.target.value)} placeholder="사이즈" />
+          <Input value={sizeCode} onChange={(e) => { setSizeCode(e.target.value); updateSkuParts(modelName, colorCode, e.target.value) }} placeholder="사이즈" />
           <Input value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU 자동생성" />
           <Input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="비고" />
         </div>

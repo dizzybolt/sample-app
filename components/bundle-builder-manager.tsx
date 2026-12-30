@@ -306,7 +306,7 @@ async function loadModelRows(groupId: string) {
     const workbook = XLSX.read(buffer, { type: 'array' })
     const worksheet = workbook.Sheets[workbook.SheetNames[0]]
 
-    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, {
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
       defval: '',
     })
 
@@ -355,7 +355,7 @@ async function loadModelRows(groupId: string) {
     // ==========================================
     if (activeGroups.length === 1) {
       const sourceRows = activeGroups[0].rows
-      const results: any[] = []
+      const results: { 모델명: string; 옵션별칭: string; 색상명: string; 사이즈: string; 재고수량: number; "품번넘버+단품넘버": string }[] = []
 
       // 1. 모든 조합 리스트를 먼저 생성
       const allCombinations: { first: OptionRow; second: OptionRow; firstKey: string; secondKey: string }[] = []
@@ -814,7 +814,7 @@ async function loadModelRows(groupId: string) {
                       {index + 1}
                     </td>
 
-                    {activeGroups.length <= 1 ? (
+                    {'모델명' in row ? (
                       <>
                         <td className="p-3">{row.모델명}</td>
                         <td className="p-3 font-medium">{row.옵션별칭}</td>
