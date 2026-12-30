@@ -63,7 +63,9 @@ export function VerifyForm({ initialInvite, initialRequest }: { initialInvite: b
   const [now, setNow] = useState<number | null>(null)
   const request = !invite && sendState.request && sameLogin(loginId, sendState.request.login) ? sendState.request : null
   const remaining = request && now !== null ? remainingSeconds(request.expiresAt, now) : null
-  const resendRemaining = request ? (now === null ? 60 : remainingSeconds(request.resendAt, now)) : 0
+  const retry = !invite && sendState.retry && sameLogin(loginId, sendState.retry.login) ? sendState.retry : null
+  const resendAt = Math.max(request?.resendAt || 0, retry?.at || 0)
+  const resendRemaining = resendAt ? (now === null ? 60 : remainingSeconds(resendAt, now)) : 0
   const expired = remaining === 0
   const busy = pending || sendPending
 
