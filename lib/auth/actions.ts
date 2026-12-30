@@ -5,11 +5,12 @@ import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { resolveLoginEmail } from './access'
-import { createOtpRequest, type OtpRequestState } from './otp'
+import { createOtpRequest, otpDelivery, RESEND_SECONDS, type OtpDelivery, type OtpRequestState } from './otp'
 import { DEVICE_COOKIE, PENDING_COOKIE, deviceAdmin, deviceRpc, hashDevice, newDevice, issuedIdentity, rememberDevice, rememberLogin, pendingLogin, forgetCookie } from './device'
 
 const genericError = '입력 정보를 확인하거나 관리자에게 문의해 주세요.'
 const serviceError = '현재 로그인 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
+const retryMessage = '인증 코드 발송이 잠시 제한되었습니다. 60초 후 다시 요청해 주세요. 새 코드는 발송되지 않았습니다.'
 const mailMessage = '등록된 계정이라면 이메일 인증 코드가 발송됩니다. 받은 코드를 입력해 주세요.'
 type Client = Awaited<ReturnType<typeof createClient>>
 
@@ -22,16 +23,18 @@ async function endSession(client: Client) {
   return (!result.error && result.data === true) || !signedOut.error
 }
 
-async function sendCode(email: string) {
+async function sendCode(email: string): Promise<OtpDelivery> {
   const admin = deviceAdmin()
-  if (!admin) return false
+  if (!admin) return 'unavailable'
   const eligible = await deviceRpc(admin, 'eligible', email)
-  if (eligible.failed) return false
-  if (eligible.data === 'ok') {
-    const client = await createClient()
-    await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false } })
-  }
-  return true
+  if (eligible.failed) return 'unavailable'
+  // Do not disclose whether an account is registered.
+  if (eligible.data !== 'ok') return 'accepted'
+  const client = await createClient()
+  const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false } })
+  // Keep provider details server-side; never log codes, emails, or tokens.
+  if (error) console.warn('OTP request rejected', { code: error.code, status: error.status })
+  return otpDelivery(error)
 }
 
 export async function login(_: string, form: FormData): Promise<string> {
@@ -74,7 +77,8 @@ export async function login(_: string, form: FormData): Promise<string> {
     await rememberLogin({ ...previous, login: loginId })
     redirect('/auth/verify')
   }
-  if (!await sendCode(email)) return serviceError
+  const delivery = await sendCode(email)
+  if (delivery !== 'accepted') return delivery === 'retry' ? retryMessage : serviceError
   await rememberLogin(createOtpRequest(loginId, requestedAt, process.env.BHPC_EMAIL_OTP_EXPIRY_SECONDS))
   redirect('/auth/verify')
 }
@@ -91,7 +95,17 @@ export async function requestCode(_: OtpRequestState, form: FormData): Promise<O
     await rememberLogin(request)
     return { message: '잠시 후 다시 요청해 주세요. 이미 받은 최신 코드를 사용할 수 있습니다.', request }
   }
-  if (!await sendCode(email)) return { message: serviceError, request: null }
+  const delivery = await sendCode(email)
+  if (delivery !== 'accepted') {
+    const request = previous && resolveLoginEmail(previous.login) === email && previous.expiresAt > requestedAt
+      ? { ...previous, login: loginId }
+      : null
+    return {
+      message: delivery === 'retry' ? retryMessage : serviceError,
+      request,
+      ...(delivery === 'retry' ? { retry: { login: loginId, at: Date.now() + RESEND_SECONDS * 1000 } } : {}),
+    }
+  }
   const request = createOtpRequest(loginId, requestedAt, process.env.BHPC_EMAIL_OTP_EXPIRY_SECONDS)
   await rememberLogin(request)
   return { message: mailMessage, request }

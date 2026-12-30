@@ -1,7 +1,7 @@
 'use client'
 
 import * as XLSX from 'xlsx'
-import { useEffect, useMemo, useState, Fragment } from 'react' // 🟢 Fragment import 추가
+import { useEffect, useMemo, useRef, useState, Fragment } from 'react' // 🟢 Fragment import 추가
 import { createClient } from '@/lib/supabase/client'
 import type { Inventory, InventoryLog, Warehouse, SkuMapping } from '@/lib/types'
 
@@ -25,6 +25,7 @@ import { getKoreaToday } from '@/lib/date-utils'
 import {
   fetchProductImageMap,
   getImageTarget,
+  getInventoryImageTarget,
   resolveProductImage,
 } from '@/lib/product-images'
 
@@ -67,6 +68,7 @@ export function InventoryManager() {
   const [inventoryLogs, setInventoryLogs] = useState<InventoryLog[]>([])
 
   const [skuMappings, setSkuMappings] = useState<SkuMapping[]>([])
+  const relationRequest = useRef(0)
   const [productImages, setProductImages] = useState<Map<string, string>>(
     new Map()
   )
@@ -294,45 +296,32 @@ export function InventoryManager() {
   }
 
   async function fetchInventoryRelations(items: Inventory[]) {
-    const skus = items.map((item) => item.sku).filter(Boolean)
+    const requestId = ++relationRequest.current
+    const skus = Array.from(new Set(items.map((item) => item.sku).filter(Boolean)))
+    setSkuMappings([])
+    setProductImages(new Map())
+    if (!skus.length) return
 
-    if (skus.length === 0) {
-      setSkuMappings([])
-      setProductImages(new Map())
-      return
-    }
-
-    const { data: mappingData } = await supabase
+    const { data: mappingData, error: mappingError } = await supabase
       .from('sku_mappings')
       .select('*')
       .in('sku', skus)
 
+    if (requestId !== relationRequest.current) return
+    if (mappingError) console.error('SKU mapping lookup failed:', mappingError.code)
     const mappings = (mappingData || []) as SkuMapping[]
+    const bySku = new Map(mappings.map((item) => [normalizeSku(item.sku), item]))
     setSkuMappings(mappings)
 
-    const modelNames = Array.from(
-      new Set(mappings.map((item) => item.model_name).filter(Boolean))
-    )
-
-    if (modelNames.length === 0) {
-      setProductImages(new Map())
-      return
-    }
-
+    // Every displayed SKU has an image target, not only SKUs with a mapping.
     try {
-      setProductImages(
-        await fetchProductImageMap(
-          supabase,
-          mappings.map((item) => ({
-            modelName: item.model_name,
-            colorCode: item.color_code,
-            sku: item.sku,
-          }))
-        )
-      )
+      const images = await fetchProductImageMap(supabase, items.map((item) =>
+        getInventoryImageTarget(item.sku, bySku.get(normalizeSku(item.sku)))
+      ))
+      if (requestId === relationRequest.current) setProductImages(images)
     } catch (error) {
-      console.error(error)
-      setProductImages(new Map())
+      console.error('Inventory image lookup failed:', error)
+      if (requestId === relationRequest.current) setProductImages(new Map())
     }
   }
 
@@ -451,30 +440,14 @@ export function InventoryManager() {
   }
 
   function getProductImage(item: Inventory, mapping?: SkuMapping | null) {
-    return resolveProductImage(productImages, {
-      modelName: mapping?.model_name,
-      colorCode: mapping?.color_code,
-      sku: item.sku,
-    })
+    return resolveProductImage(productImages, getInventoryImageTarget(item.sku, mapping))
   }
 
   function shouldShowModelImage(item: Inventory, index: number) {
-    const mapping = getSkuMapping(item.sku)
     const prevItem = filteredInventories[index - 1]
-    const prevMapping = prevItem ? getSkuMapping(prevItem.sku) : null
-
-    return (
-      getImageTarget({
-        modelName: mapping?.model_name,
-        colorCode: mapping?.color_code,
-        sku: item.sku,
-      }).imageKey !==
-      getImageTarget({
-        modelName: prevMapping?.model_name,
-        colorCode: prevMapping?.color_code,
-        sku: prevItem?.sku,
-      }).imageKey
-    )
+    return !prevItem ||
+      getImageTarget(getInventoryImageTarget(item.sku, getSkuMapping(item.sku))).imageKey !==
+      getImageTarget(getInventoryImageTarget(prevItem.sku, getSkuMapping(prevItem.sku))).imageKey
   }
 
   function handleEditInventory(item: Inventory) {

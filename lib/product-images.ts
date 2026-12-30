@@ -40,6 +40,19 @@ export function getImageTarget(target: ImageTarget) {
   }
 }
 
+// Inventory can contain OPS SKUs without an entry in sku_mappings.
+export function getInventoryImageTarget(
+  sku: string,
+  mapping?: { model_name?: string | null; color_code?: string | null } | null
+): ImageTarget {
+  const parts = sku.trim().toUpperCase().split('_')
+  return {
+    modelName: mapping?.model_name || parts[0],
+    // Two-part set SKUs are model_size, not model_color.
+    colorCode: mapping?.color_code || (parts.length >= 3 ? parts[1] : null),
+  }
+}
+
 export async function fetchProductImageMap(
   supabase: SupabaseClient,
   targets: ImageTarget[],

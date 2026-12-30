@@ -14,6 +14,16 @@ export type OtpRequest = {
 export type OtpRequestState = {
   message: string
   request: OtpRequest | null
+  retry?: { login: string; at: number }
+}
+
+export type OtpDelivery = 'accepted' | 'retry' | 'unavailable'
+
+// Do not assume successful delivery if Auth rejects the request.
+export function otpDelivery(error: { status?: number; code?: string } | null): OtpDelivery {
+  if (!error) return 'accepted'
+  if (error.status === 429 || error.code === 'over_email_send_rate_limit' || error.code === 'over_request_rate_limit') return 'retry'
+  return 'unavailable'
 }
 
 export function otpDuration(value: string | undefined) {
