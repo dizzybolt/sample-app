@@ -5,6 +5,9 @@ import { useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { allocateBundleStock } from '@/lib/sku/bundle-stock'
+import { isBundleLookupBlocked } from '@/lib/sku/bundle-source'
+import { loadVerifiedBundleMappings } from '@/lib/sku/bundle-actions'
 
 type OptionRow = {
   id: string
@@ -22,6 +25,7 @@ type OptionGroup = {
   id: string
   title: string
   modelSearch: string
+  lookupBlocked: boolean
   rows: OptionRow[]
 }
 
@@ -63,6 +67,7 @@ function createGroup(index: number): OptionGroup {
     id: crypto.randomUUID(),
     title: `${index}번옵션`,
     modelSearch: '',
+    lookupBlocked: false,
     rows: [createRow()],
   }
 }
@@ -83,10 +88,6 @@ function formatSingleNo(value: string) {
 
 function formatItemInfo(row: OptionRow) {
   return `${row.itemNo.trim()}-${formatSingleNo(row.singleNo)}:1`
-}
-
-function getQty(row: OptionRow) {
-  return Number(String(row.stockQty || '0').replaceAll(',', '')) || 0
 }
 
 function applyStockRate(qty: number, rate: string) {
@@ -179,12 +180,10 @@ export function BundleBuilderManager() {
       prev.map((group) => {
         if (group.id !== groupId) return group
 
-        return {
-          ...group,
-          rows: group.rows.map((row) =>
-            row.id === rowId ? { ...row, [field]: value } : row
-          ),
-        }
+        const rows = group.rows.map((row) =>
+          row.id === rowId ? { ...row, [field]: value } : row
+        )
+        return { ...group, rows, lookupBlocked: group.lookupBlocked && !rows.some(isValidRow) }
       })
     )
   }
@@ -203,6 +202,7 @@ function updateGroupModelSearch(groupId: string, value: string) {
 }
 
 async function loadModelRows(groupId: string) {
+  if (loadingGroupId !== null) return
   const targetGroup = groups.find((group) => group.id === groupId)
   const modelName = targetGroup?.modelSearch.trim()
   if (!modelName) {
@@ -210,19 +210,21 @@ async function loadModelRows(groupId: string) {
     return
   }
   setLoadingGroupId(groupId)
+  // An explicit model load replaces the previous rows. While loading or on
+  // failure, do not silently export the old model or a partial multi-group set.
+  setGroups(prev => prev.map(group => group.id === groupId
+    ? { ...group, rows: [createRow()], lookupBlocked: true }
+    : group))
 
   try {
-    // 옵션 마스터는 SKU 매핑, 수량만 OPS 재고에서 가져온다.
-    const { data: mappings, error: mappingError } = await supabase
-      .from('sku_mappings')
-      .select('*')
-      .eq('model_name', modelName)
-      .order('color_code', { ascending: true })
-      .order('size_code', { ascending: true })
-
-    if (mappingError) throw new Error(`SKU 매핑 조회 실패: ${mappingError.message}`)
-    if (!mappings?.length) {
-      alert('조회된 SKU 매핑이 없습니다.')
+    // 사용자가 자동으로 불러오는 옵션만 현재 사방넷 원장과 검증한다.
+    const { mappings, excluded, error: mappingError } = await loadVerifiedBundleMappings(modelName)
+    if (mappingError) throw new Error(mappingError)
+    const excludedCount = excluded.missing + excluded.changed + excluded.inactiveOrIndirect
+    if (!mappings.length) {
+      alert(excludedCount
+        ? `사방넷 원장 확인이 필요한 옵션 ${excludedCount}건을 제외했습니다. 자동으로 사용할 수 있는 옵션이 없습니다.`
+        : '조회된 SKU 매핑이 없습니다.')
       return
     }
 
@@ -287,13 +289,16 @@ async function loadModelRows(groupId: string) {
       colorCode: item.color_code || '',
       colorName: item.color_name || '',
       size: item.size_code || '',
-      stockQty: String(stockMap.get(normalizeStockSku(item.sku)) ?? 0),
+      stockQty: String(stockMap.get(normalizeStockSku(item.sku || "")) ?? 0),
     }))
 
     setGroups((prev) => prev.map((group) =>
-      group.id === groupId ? { ...group, rows: nextRows } : group
+      group.id === groupId ? { ...group, rows: nextRows, lookupBlocked: false } : group
     ))
-    if (!opsRows.length) alert('옵션은 불러왔지만 해당 모델의 OPS 재고 데이터가 없습니다.')
+    const messages = []
+    if (!opsRows.length) messages.push('옵션은 불러왔지만 해당 모델의 OPS 재고 데이터가 없습니다.')
+    if (excludedCount) messages.push(`사방넷 원장 확인이 필요한 옵션 ${excludedCount}건을 제외했습니다.`)
+    if (messages.length) alert(messages.join('\n'))
   } catch (error) {
     alert(error instanceof Error ? error.message : '데이터 조회 중 오류가 발생했습니다.')
   } finally {
@@ -331,20 +336,21 @@ async function loadModelRows(groupId: string) {
 
     setGroups((prev) =>
       prev.map((group) =>
-        group.id === groupId ? { ...group, rows: parsedRows } : group
+        group.id === groupId ? { ...group, rows: parsedRows, lookupBlocked: false } : group
       )
     )
   }
 
+  const exportBlocked = isBundleLookupBlocked(groups, loadingGroupId !== null)
   const activeGroups = useMemo(
     () =>
-      groups
+      exportBlocked ? [] : groups
         .map((group) => ({
           ...group,
           rows: group.rows.filter(isValidRow),
         }))
         .filter((group) => group.rows.length > 0),
-    [groups]
+    [groups, exportBlocked]
   )
 
   const resultRows = useMemo(() => {
@@ -358,7 +364,7 @@ async function loadModelRows(groupId: string) {
       const results: { 모델명: string; 옵션별칭: string; 색상명: string; 사이즈: string; 재고수량: number; "품번넘버+단품넘버": string }[] = []
 
       // 1. 모든 조합 리스트를 먼저 생성
-      const allCombinations: { first: OptionRow; second: OptionRow; firstKey: string; secondKey: string }[] = []
+      const allCombinations: { first: OptionRow; second: OptionRow }[] = []
       for (let i = 0; i < sourceRows.length; i++) {
         for (let j = i; j < sourceRows.length; j++) {
           const first = sourceRows[i]
@@ -368,8 +374,6 @@ async function loadModelRows(groupId: string) {
           allCombinations.push({
             first,
             second,
-            firstKey: `${first.itemNo.trim()}_${first.singleNo.trim()}`,
-            secondKey: `${second.itemNo.trim()}_${second.singleNo.trim()}`,
           })
         }
       }
@@ -397,91 +401,12 @@ async function loadModelRows(groupId: string) {
         return sizeA2 - sizeB2;
       });
 
-      // 3. 가중치 정밀 조정 루프 (최종 재고가 0이 되는 조합의 가중치를 분모에서 제외)
-      let activeCombinationKeys = new Set(allCombinations.map((_, index) => index));
-
-      while (true) {
-        const itemUsageMap = new Map<string, number>()
-
-        allCombinations.forEach((comb, index) => {
-          if (!activeCombinationKeys.has(index)) return
-          if (getQty(comb.first) <= 0 || getQty(comb.second) <= 0) return
-
-          if (comb.firstKey === comb.secondKey) {
-            itemUsageMap.set(comb.firstKey, (itemUsageMap.get(comb.firstKey) || 0) + 2)
-          } else {
-            itemUsageMap.set(comb.firstKey, (itemUsageMap.get(comb.firstKey) || 0) + 1)
-            itemUsageMap.set(comb.secondKey, (itemUsageMap.get(comb.secondKey) || 0) + 1)
-          }
-        })
-
-        let hasNewZeroCombination = false
-        const nextActiveKeys = new Set<number>()
-
-        allCombinations.forEach((comb, index) => {
-          if (!activeCombinationKeys.has(index)) return
-          if (getQty(comb.first) <= 0 || getQty(comb.second) <= 0) {
-            hasNewZeroCombination = true
-            return
-          }
-
-          const firstTotalUsage = itemUsageMap.get(comb.firstKey) || 1
-          const secondTotalUsage = itemUsageMap.get(comb.secondKey) || 1
-
-          let stockQty = 0
-          if (comb.firstKey === comb.secondKey) {
-            stockQty = Math.floor((getQty(comb.first) / firstTotalUsage) * 2)
-          } else {
-            const qtyFromFirst = Math.floor(getQty(comb.first) / firstTotalUsage)
-            const qtyFromSecond = Math.floor(getQty(comb.second) / secondTotalUsage)
-            stockQty = Math.min(qtyFromFirst, qtyFromSecond)
-          }
-
-          if (stockQty <= 0) {
-            hasNewZeroCombination = true
-          } else {
-            nextActiveKeys.add(index)
-          }
-        })
-
-        if (!hasNewZeroCombination) break
-        activeCombinationKeys = nextActiveKeys
-        if (activeCombinationKeys.size === 0) break
-      }
-
-      // 4. 최종 확정된 가중치 맵 구축
-      const finalUsageMap = new Map<string, number>()
-      allCombinations.forEach((comb, index) => {
-        if (!activeCombinationKeys.has(index)) return
-        if (getQty(comb.first) <= 0 || getQty(comb.second) <= 0) return
-
-        if (comb.firstKey === comb.secondKey) {
-          finalUsageMap.set(comb.firstKey, (finalUsageMap.get(comb.firstKey) || 0) + 2)
-        } else {
-          finalUsageMap.set(comb.firstKey, (finalUsageMap.get(comb.firstKey) || 0) + 1)
-          finalUsageMap.set(comb.secondKey, (finalUsageMap.get(comb.secondKey) || 0) + 1)
-        }
-      })
-
-      // 5. 최종 결과 배열 생성 (행 유지 + 출력비율 반영)
-      for (const { first, second, firstKey, secondKey } of allCombinations) {
+      const allocated = allocateBundleStock(allCombinations.map(({ first, second }) => [first, second]), 'equal')
+      // Keep all option rows; a zero means no remaining sellable set.
+      for (const [index, { first, second }] of allCombinations.entries()) {
         const size = formatSize(first.size)
-        let stockQty = 0
+        const stockQty = allocated[index]
         
-        if (getQty(first) > 0 && getQty(second) > 0) {
-          const firstTotalUsage = finalUsageMap.get(firstKey) || 1
-          const secondTotalUsage = finalUsageMap.get(secondKey) || 1
-
-          if (firstKey === secondKey) {
-            stockQty = Math.floor((getQty(first) / firstTotalUsage) * 2)
-          } else {
-            const qtyFromFirst = Math.floor(getQty(first) / firstTotalUsage)
-            const qtyFromSecond = Math.floor(getQty(second) / secondTotalUsage)
-            stockQty = Math.min(qtyFromFirst, qtyFromSecond)
-          }
-          if (stockQty < 0) stockQty = 0
-        }
-
         results.push({
           모델명: first.modelName.trim(),
           옵션별칭: `SET_${first.modelName.trim()}_${String(first.colorCode).trim().padStart(2, '0')}+${String(second.colorCode).trim().padStart(2, '0')}_${size === 'FREE' ? 'F' : size}`,
@@ -505,7 +430,6 @@ async function loadModelRows(groupId: string) {
     const allSetCombinations = combinations.map((matchedRows) => {
       return {
         matchedRows,
-        keys: matchedRows.map((row) => `${row.itemNo.trim()}_${row.singleNo.trim()}`)
       }
     })
    
@@ -530,39 +454,9 @@ async function loadModelRows(groupId: string) {
       return 0;
     });
 
-    const setPartnerSumMap = new Map<string, number>()
-    allSetCombinations.forEach((comb) => {
-      if (comb.matchedRows.some((row) => getQty(row) <= 0)) return
-
-      comb.matchedRows.forEach((row, rowIdx) => {
-        const currentKey = comb.keys[rowIdx]
-        const partnerStockProduct = comb.matchedRows
-          .filter((_, idx) => idx !== rowIdx)
-          .reduce((sum, r) => sum + getQty(r), 0)
-
-        setPartnerSumMap.set(currentKey, (setPartnerSumMap.get(currentKey) || 0) + partnerStockProduct)
-      })
-    })
-
-    return allSetCombinations.map((comb) => {
-      let stockQty = 0
-
-      if (comb.matchedRows.every((row) => getQty(row) > 0)) {
-        const qtys = comb.matchedRows.map((row, rowIdx) => {
-          const currentKey = comb.keys[rowIdx]
-          const totalPartnerStock = setPartnerSumMap.get(currentKey) || 1
-          
-          const partnerStockProduct = comb.matchedRows
-            .filter((_, idx) => idx !== rowIdx)
-            .reduce((sum, r) => sum + getQty(r), 0)
-
-          return Math.floor(getQty(row) * (partnerStockProduct / totalPartnerStock))
-        })
-
-          stockQty = Math.min(...qtys)
-        if (stockQty < 0) stockQty = 0
-      }
-
+    const allocated = allocateBundleStock(allSetCombinations.map(comb => comb.matchedRows), 'partner')
+    return allSetCombinations.map((comb, index) => {
+      const stockQty = allocated[index]
       return {
         조합옵션명: comb.matchedRows
           .map(
@@ -581,7 +475,7 @@ async function loadModelRows(groupId: string) {
   }, [activeGroups, stockRate])
 
   function downloadExcel() {
-    if (resultRows.length === 0) {
+    if (exportBlocked || resultRows.length === 0) {
       alert('생성된 결과가 없습니다.')
       return
     }
@@ -625,8 +519,9 @@ async function loadModelRows(groupId: string) {
       </section>
 
       {groups.map((group, groupIndex) => (
-        <section
+        <fieldset
           key={group.id}
+          disabled={loadingGroupId !== null}
           className="rounded-2xl border bg-white p-5 shadow-sm"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -648,7 +543,7 @@ async function loadModelRows(groupId: string) {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={loadingGroupId === group.id}
+                  disabled={loadingGroupId !== null}
                   onClick={() => loadModelRows(group.id)}
                 >
                   {loadingGroupId === group.id ? '불러오는 중...' : '불러오기'}
@@ -688,6 +583,9 @@ async function loadModelRows(groupId: string) {
             </div>
           </div>
 
+          {group.lookupBlocked && <p role="status" className="mt-3 text-sm text-amber-700">
+            {loadingGroupId === group.id ? '모델 검증 중입니다.' : '옵션을 불러오지 못했습니다. 다시 조회하거나 직접 입력/업로드해 주세요.'}
+          </p>}
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[1200px] border-collapse text-sm">
               <thead>
@@ -745,7 +643,7 @@ async function loadModelRows(groupId: string) {
               </tbody>
             </table>
           </div>
-        </section>
+        </fieldset>
       ))}
 
       <section className="rounded-2xl border bg-white p-5 shadow-sm">
@@ -766,7 +664,7 @@ async function loadModelRows(groupId: string) {
               inputMode="numeric"
             />
 
-            <Button type="button" variant="outline" onClick={downloadExcel}>
+            <Button type="button" variant="outline" disabled={exportBlocked || resultRows.length === 0} onClick={downloadExcel}>
               엑셀 다운로드
             </Button>
           </div>
