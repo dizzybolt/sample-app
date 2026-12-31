@@ -42,3 +42,8 @@ export function checkBundleSource(mappings: BundleMapping[], source: BundleSourc
   }
   return { mappings: verified, excluded }
 }
+
+// A failed or pending lookup must never fall back to old/partial bundle data.
+export function isBundleLookupBlocked(groups: { lookupBlocked: boolean }[], loading: boolean) {
+  return loading || groups.some(group => group.lookupBlocked)
+}

@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { isBundleLookupBlocked } from '@/lib/sku/bundle-source'
 import { loadVerifiedBundleMappings } from '@/lib/sku/bundle-actions'
 
 type OptionRow = {
@@ -23,6 +24,7 @@ type OptionGroup = {
   id: string
   title: string
   modelSearch: string
+  lookupBlocked: boolean
   rows: OptionRow[]
 }
 
@@ -64,6 +66,7 @@ function createGroup(index: number): OptionGroup {
     id: crypto.randomUUID(),
     title: `${index}번옵션`,
     modelSearch: '',
+    lookupBlocked: false,
     rows: [createRow()],
   }
 }
@@ -180,12 +183,10 @@ export function BundleBuilderManager() {
       prev.map((group) => {
         if (group.id !== groupId) return group
 
-        return {
-          ...group,
-          rows: group.rows.map((row) =>
-            row.id === rowId ? { ...row, [field]: value } : row
-          ),
-        }
+        const rows = group.rows.map((row) =>
+          row.id === rowId ? { ...row, [field]: value } : row
+        )
+        return { ...group, rows, lookupBlocked: group.lookupBlocked && !rows.some(isValidRow) }
       })
     )
   }
@@ -204,6 +205,7 @@ function updateGroupModelSearch(groupId: string, value: string) {
 }
 
 async function loadModelRows(groupId: string) {
+  if (loadingGroupId !== null) return
   const targetGroup = groups.find((group) => group.id === groupId)
   const modelName = targetGroup?.modelSearch.trim()
   if (!modelName) {
@@ -211,6 +213,11 @@ async function loadModelRows(groupId: string) {
     return
   }
   setLoadingGroupId(groupId)
+  // An explicit model load replaces the previous rows. While loading or on
+  // failure, do not silently export the old model or a partial multi-group set.
+  setGroups(prev => prev.map(group => group.id === groupId
+    ? { ...group, rows: [createRow()], lookupBlocked: true }
+    : group))
 
   try {
     // 사용자가 자동으로 불러오는 옵션만 현재 사방넷 원장과 검증한다.
@@ -289,7 +296,7 @@ async function loadModelRows(groupId: string) {
     }))
 
     setGroups((prev) => prev.map((group) =>
-      group.id === groupId ? { ...group, rows: nextRows } : group
+      group.id === groupId ? { ...group, rows: nextRows, lookupBlocked: false } : group
     ))
     const messages = []
     if (!opsRows.length) messages.push('옵션은 불러왔지만 해당 모델의 OPS 재고 데이터가 없습니다.')
@@ -332,20 +339,21 @@ async function loadModelRows(groupId: string) {
 
     setGroups((prev) =>
       prev.map((group) =>
-        group.id === groupId ? { ...group, rows: parsedRows } : group
+        group.id === groupId ? { ...group, rows: parsedRows, lookupBlocked: false } : group
       )
     )
   }
 
+  const exportBlocked = isBundleLookupBlocked(groups, loadingGroupId !== null)
   const activeGroups = useMemo(
     () =>
-      groups
+      exportBlocked ? [] : groups
         .map((group) => ({
           ...group,
           rows: group.rows.filter(isValidRow),
         }))
         .filter((group) => group.rows.length > 0),
-    [groups]
+    [groups, exportBlocked]
   )
 
   const resultRows = useMemo(() => {
@@ -582,7 +590,7 @@ async function loadModelRows(groupId: string) {
   }, [activeGroups, stockRate])
 
   function downloadExcel() {
-    if (resultRows.length === 0) {
+    if (exportBlocked || resultRows.length === 0) {
       alert('생성된 결과가 없습니다.')
       return
     }
@@ -626,8 +634,9 @@ async function loadModelRows(groupId: string) {
       </section>
 
       {groups.map((group, groupIndex) => (
-        <section
+        <fieldset
           key={group.id}
+          disabled={loadingGroupId !== null}
           className="rounded-2xl border bg-white p-5 shadow-sm"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -649,7 +658,7 @@ async function loadModelRows(groupId: string) {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={loadingGroupId === group.id}
+                  disabled={loadingGroupId !== null}
                   onClick={() => loadModelRows(group.id)}
                 >
                   {loadingGroupId === group.id ? '불러오는 중...' : '불러오기'}
@@ -689,6 +698,9 @@ async function loadModelRows(groupId: string) {
             </div>
           </div>
 
+          {group.lookupBlocked && <p role="status" className="mt-3 text-sm text-amber-700">
+            {loadingGroupId === group.id ? '모델 검증 중입니다.' : '옵션을 불러오지 못했습니다. 다시 조회하거나 직접 입력/업로드해 주세요.'}
+          </p>}
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[1200px] border-collapse text-sm">
               <thead>
@@ -746,7 +758,7 @@ async function loadModelRows(groupId: string) {
               </tbody>
             </table>
           </div>
-        </section>
+        </fieldset>
       ))}
 
       <section className="rounded-2xl border bg-white p-5 shadow-sm">
@@ -767,7 +779,7 @@ async function loadModelRows(groupId: string) {
               inputMode="numeric"
             />
 
-            <Button type="button" variant="outline" onClick={downloadExcel}>
+            <Button type="button" variant="outline" disabled={exportBlocked || resultRows.length === 0} onClick={downloadExcel}>
               엑셀 다운로드
             </Button>
           </div>
