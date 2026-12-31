@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { allocateBundleStock } from '@/lib/sku/bundle-stock'
 import { isBundleLookupBlocked } from '@/lib/sku/bundle-source'
 import { loadVerifiedBundleMappings } from '@/lib/sku/bundle-actions'
 
@@ -87,10 +88,6 @@ function formatSingleNo(value: string) {
 
 function formatItemInfo(row: OptionRow) {
   return `${row.itemNo.trim()}-${formatSingleNo(row.singleNo)}:1`
-}
-
-function getQty(row: OptionRow) {
-  return Number(String(row.stockQty || '0').replaceAll(',', '')) || 0
 }
 
 function applyStockRate(qty: number, rate: string) {
@@ -367,7 +364,7 @@ async function loadModelRows(groupId: string) {
       const results: { 모델명: string; 옵션별칭: string; 색상명: string; 사이즈: string; 재고수량: number; "품번넘버+단품넘버": string }[] = []
 
       // 1. 모든 조합 리스트를 먼저 생성
-      const allCombinations: { first: OptionRow; second: OptionRow; firstKey: string; secondKey: string }[] = []
+      const allCombinations: { first: OptionRow; second: OptionRow }[] = []
       for (let i = 0; i < sourceRows.length; i++) {
         for (let j = i; j < sourceRows.length; j++) {
           const first = sourceRows[i]
@@ -377,8 +374,6 @@ async function loadModelRows(groupId: string) {
           allCombinations.push({
             first,
             second,
-            firstKey: `${first.itemNo.trim()}_${first.singleNo.trim()}`,
-            secondKey: `${second.itemNo.trim()}_${second.singleNo.trim()}`,
           })
         }
       }
@@ -406,91 +401,12 @@ async function loadModelRows(groupId: string) {
         return sizeA2 - sizeB2;
       });
 
-      // 3. 가중치 정밀 조정 루프 (최종 재고가 0이 되는 조합의 가중치를 분모에서 제외)
-      let activeCombinationKeys = new Set(allCombinations.map((_, index) => index));
-
-      while (true) {
-        const itemUsageMap = new Map<string, number>()
-
-        allCombinations.forEach((comb, index) => {
-          if (!activeCombinationKeys.has(index)) return
-          if (getQty(comb.first) <= 0 || getQty(comb.second) <= 0) return
-
-          if (comb.firstKey === comb.secondKey) {
-            itemUsageMap.set(comb.firstKey, (itemUsageMap.get(comb.firstKey) || 0) + 2)
-          } else {
-            itemUsageMap.set(comb.firstKey, (itemUsageMap.get(comb.firstKey) || 0) + 1)
-            itemUsageMap.set(comb.secondKey, (itemUsageMap.get(comb.secondKey) || 0) + 1)
-          }
-        })
-
-        let hasNewZeroCombination = false
-        const nextActiveKeys = new Set<number>()
-
-        allCombinations.forEach((comb, index) => {
-          if (!activeCombinationKeys.has(index)) return
-          if (getQty(comb.first) <= 0 || getQty(comb.second) <= 0) {
-            hasNewZeroCombination = true
-            return
-          }
-
-          const firstTotalUsage = itemUsageMap.get(comb.firstKey) || 1
-          const secondTotalUsage = itemUsageMap.get(comb.secondKey) || 1
-
-          let stockQty = 0
-          if (comb.firstKey === comb.secondKey) {
-            stockQty = Math.floor((getQty(comb.first) / firstTotalUsage) * 2)
-          } else {
-            const qtyFromFirst = Math.floor(getQty(comb.first) / firstTotalUsage)
-            const qtyFromSecond = Math.floor(getQty(comb.second) / secondTotalUsage)
-            stockQty = Math.min(qtyFromFirst, qtyFromSecond)
-          }
-
-          if (stockQty <= 0) {
-            hasNewZeroCombination = true
-          } else {
-            nextActiveKeys.add(index)
-          }
-        })
-
-        if (!hasNewZeroCombination) break
-        activeCombinationKeys = nextActiveKeys
-        if (activeCombinationKeys.size === 0) break
-      }
-
-      // 4. 최종 확정된 가중치 맵 구축
-      const finalUsageMap = new Map<string, number>()
-      allCombinations.forEach((comb, index) => {
-        if (!activeCombinationKeys.has(index)) return
-        if (getQty(comb.first) <= 0 || getQty(comb.second) <= 0) return
-
-        if (comb.firstKey === comb.secondKey) {
-          finalUsageMap.set(comb.firstKey, (finalUsageMap.get(comb.firstKey) || 0) + 2)
-        } else {
-          finalUsageMap.set(comb.firstKey, (finalUsageMap.get(comb.firstKey) || 0) + 1)
-          finalUsageMap.set(comb.secondKey, (finalUsageMap.get(comb.secondKey) || 0) + 1)
-        }
-      })
-
-      // 5. 최종 결과 배열 생성 (행 유지 + 출력비율 반영)
-      for (const { first, second, firstKey, secondKey } of allCombinations) {
+      const allocated = allocateBundleStock(allCombinations.map(({ first, second }) => [first, second]), 'equal')
+      // Keep all option rows; a zero means no remaining sellable set.
+      for (const [index, { first, second }] of allCombinations.entries()) {
         const size = formatSize(first.size)
-        let stockQty = 0
+        const stockQty = allocated[index]
         
-        if (getQty(first) > 0 && getQty(second) > 0) {
-          const firstTotalUsage = finalUsageMap.get(firstKey) || 1
-          const secondTotalUsage = finalUsageMap.get(secondKey) || 1
-
-          if (firstKey === secondKey) {
-            stockQty = Math.floor((getQty(first) / firstTotalUsage) * 2)
-          } else {
-            const qtyFromFirst = Math.floor(getQty(first) / firstTotalUsage)
-            const qtyFromSecond = Math.floor(getQty(second) / secondTotalUsage)
-            stockQty = Math.min(qtyFromFirst, qtyFromSecond)
-          }
-          if (stockQty < 0) stockQty = 0
-        }
-
         results.push({
           모델명: first.modelName.trim(),
           옵션별칭: `SET_${first.modelName.trim()}_${String(first.colorCode).trim().padStart(2, '0')}+${String(second.colorCode).trim().padStart(2, '0')}_${size === 'FREE' ? 'F' : size}`,
@@ -514,7 +430,6 @@ async function loadModelRows(groupId: string) {
     const allSetCombinations = combinations.map((matchedRows) => {
       return {
         matchedRows,
-        keys: matchedRows.map((row) => `${row.itemNo.trim()}_${row.singleNo.trim()}`)
       }
     })
    
@@ -539,39 +454,9 @@ async function loadModelRows(groupId: string) {
       return 0;
     });
 
-    const setPartnerSumMap = new Map<string, number>()
-    allSetCombinations.forEach((comb) => {
-      if (comb.matchedRows.some((row) => getQty(row) <= 0)) return
-
-      comb.matchedRows.forEach((row, rowIdx) => {
-        const currentKey = comb.keys[rowIdx]
-        const partnerStockProduct = comb.matchedRows
-          .filter((_, idx) => idx !== rowIdx)
-          .reduce((sum, r) => sum + getQty(r), 0)
-
-        setPartnerSumMap.set(currentKey, (setPartnerSumMap.get(currentKey) || 0) + partnerStockProduct)
-      })
-    })
-
-    return allSetCombinations.map((comb) => {
-      let stockQty = 0
-
-      if (comb.matchedRows.every((row) => getQty(row) > 0)) {
-        const qtys = comb.matchedRows.map((row, rowIdx) => {
-          const currentKey = comb.keys[rowIdx]
-          const totalPartnerStock = setPartnerSumMap.get(currentKey) || 1
-          
-          const partnerStockProduct = comb.matchedRows
-            .filter((_, idx) => idx !== rowIdx)
-            .reduce((sum, r) => sum + getQty(r), 0)
-
-          return Math.floor(getQty(row) * (partnerStockProduct / totalPartnerStock))
-        })
-
-          stockQty = Math.min(...qtys)
-        if (stockQty < 0) stockQty = 0
-      }
-
+    const allocated = allocateBundleStock(allSetCombinations.map(comb => comb.matchedRows), 'partner')
+    return allSetCombinations.map((comb, index) => {
+      const stockQty = allocated[index]
       return {
         조합옵션명: comb.matchedRows
           .map(
