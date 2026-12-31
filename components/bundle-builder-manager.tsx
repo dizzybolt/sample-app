@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { loadVerifiedBundleMappings } from '@/lib/sku/bundle-actions'
 
 type OptionRow = {
   id: string
@@ -212,17 +213,14 @@ async function loadModelRows(groupId: string) {
   setLoadingGroupId(groupId)
 
   try {
-    // 옵션 마스터는 SKU 매핑, 수량만 OPS 재고에서 가져온다.
-    const { data: mappings, error: mappingError } = await supabase
-      .from('sku_mappings')
-      .select('*')
-      .eq('model_name', modelName)
-      .order('color_code', { ascending: true })
-      .order('size_code', { ascending: true })
-
-    if (mappingError) throw new Error(`SKU 매핑 조회 실패: ${mappingError.message}`)
-    if (!mappings?.length) {
-      alert('조회된 SKU 매핑이 없습니다.')
+    // 사용자가 자동으로 불러오는 옵션만 현재 사방넷 원장과 검증한다.
+    const { mappings, excluded, error: mappingError } = await loadVerifiedBundleMappings(modelName)
+    if (mappingError) throw new Error(mappingError)
+    const excludedCount = excluded.missing + excluded.changed + excluded.inactiveOrIndirect
+    if (!mappings.length) {
+      alert(excludedCount
+        ? `사방넷 원장 확인이 필요한 옵션 ${excludedCount}건을 제외했습니다. 자동으로 사용할 수 있는 옵션이 없습니다.`
+        : '조회된 SKU 매핑이 없습니다.')
       return
     }
 
@@ -287,13 +285,16 @@ async function loadModelRows(groupId: string) {
       colorCode: item.color_code || '',
       colorName: item.color_name || '',
       size: item.size_code || '',
-      stockQty: String(stockMap.get(normalizeStockSku(item.sku)) ?? 0),
+      stockQty: String(stockMap.get(normalizeStockSku(item.sku || "")) ?? 0),
     }))
 
     setGroups((prev) => prev.map((group) =>
       group.id === groupId ? { ...group, rows: nextRows } : group
     ))
-    if (!opsRows.length) alert('옵션은 불러왔지만 해당 모델의 OPS 재고 데이터가 없습니다.')
+    const messages = []
+    if (!opsRows.length) messages.push('옵션은 불러왔지만 해당 모델의 OPS 재고 데이터가 없습니다.')
+    if (excludedCount) messages.push(`사방넷 원장 확인이 필요한 옵션 ${excludedCount}건을 제외했습니다.`)
+    if (messages.length) alert(messages.join('\n'))
   } catch (error) {
     alert(error instanceof Error ? error.message : '데이터 조회 중 오류가 발생했습니다.')
   } finally {
